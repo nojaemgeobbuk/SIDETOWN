@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { findPath } from './astar';
-import { DEFAULT_LAYOUT, EMPTY_PLOTS, firstFreeLot, FLAT_DECOR, groundAt, isPlotFree, isWalkable, MAP_H, MAP_W, placeAt, PROPS, setLayout, setOccupiedPlots, STATIC_BUILDINGS } from './map';
+import { DEFAULT_LAYOUT, EMPTY_PLOTS, FLAT_DECOR, MAP_H, MAP_W, PROPS, STATIC_BUILDINGS, firstFreeLot, groundAt, isPlotFree, isWalkable, placeAt, rewardProps, setLayout, setOccupiedPlots } from './map';
 
 const WATER_DECOR = ['lily', 'dock', 'boat'];
 
@@ -86,5 +86,17 @@ describe('건물 옮기기 배치(v1.7)', () => {
     expect(firstFreeLot(all9, { ...DEFAULT_LAYOUT, cafe: 'plot-a' })).toBe('lot-cafe');
     // 프로젝트 부지가 남아 있으면 그쪽이 먼저
     expect(firstFreeLot(all9.filter((x) => x !== 'plot-b'), { ...DEFAULT_LAYOUT, cafe: 'plot-a' })).toBe('plot-b');
+  });
+});
+
+describe('기록으로 열리는 꾸밈', () => {
+  const kinds = (best: number) => rewardProps({ best, litToday: false, founder: false, cheeredPlots: [] }).map((p) => p.kind);
+  it('7·30·100일에 차례로 열린다', () => {
+    expect([kinds(6), kinds(7), kinds(30), kinds(100)].map((k) => k.length)).toEqual([1, 2, 3, 4]);
+  });
+  it('고정 자리는 풀밭 위이고 다른 소품·부지와 겹치지 않는다', () => {
+    for (const p of rewardProps({ best: 100, litToday: true, founder: true, cheeredPlots: [] }).filter((x) => x.kind !== 'lantern'))
+      for (let x = p.x; x < p.x + (p.w ?? 1); x++)
+        for (let y = p.y; y < p.y + (p.h ?? 1); y++) expect([p.kind, x, y, groundAt(x, y), isWalkable(x, y)]).toEqual([p.kind, x, y, 'grass', true]);
   });
 });

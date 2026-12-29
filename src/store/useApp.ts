@@ -3,10 +3,10 @@
 import { create } from 'zustand';
 import { sampleFriendProjects, sampleProjects, sampleTown2, SAMPLE_TODAY } from '@/lib/sample-data';
 import { addDays, buildingStage, nextCondition, rebaseline, reschedule } from '@/lib/schedule';
-import type { Avatar, InboxItem, ISODate, Milestone, Project, Quest, RescheduleScope, TownSummary } from '@/lib/types';
+import type { Avatar, InboxItem, ISODate, NotificationPrefs, Milestone, Project, Quest, RescheduleScope, TownSummary } from '@/lib/types';
 import { FRIENDS, ME, sampleMessages, sanitizeMessage, toFriend, type Friend, type Message } from '@/lib/social';
 import { createProject, type NewProjectInput } from '@/lib/templates';
-import { friendlyError, live, loadDrafts, loadInbox, type Draft, type DraftSource, loadTown, localToday, questPatch } from '@/lib/live';
+import { friendlyError, live, loadDrafts, loadInbox, loadSignals, NO_SIGNALS, type Draft, type Signals, type DraftSource, loadTown, localToday, questPatch } from '@/lib/live';
 import { enqueue, flushOutbox, pendingOps, readSnapshot, saveSnapshot } from '@/lib/outbox';
 import { openMilestone } from '@/lib/pocket';
 import { draftToProject, toPlanJson, type DraftProject } from '@/lib/import-plan';
@@ -89,6 +89,10 @@ interface AppState {
 
   /** 받은함(아직 프로젝트에 넣지 않은 것) */
   inbox: InboxItem[];
+  /** 등불·친구 소식·알림 설정 등 */
+  signals: Signals;
+  cheer: (projectId: string) => void;
+  saveNotifyPrefs: (p: NotificationPrefs) => void;
   /** 착공을 기다리는 프로젝트 초안 */
   drafts: Draft[];
   saveDraft: (projects: DraftProject[], source: DraftSource) => Promise<Draft | null>;
@@ -179,6 +183,7 @@ function demoInitial() {
     layout: { ...DEFAULT_LAYOUT },
     inbox: [] as InboxItem[],
     drafts: [] as Draft[],
+    signals: NO_SIGNALS,
     demoTowns: {
       [t2.id]: {
         id: t2.id,
@@ -222,7 +227,7 @@ function freePlot(used: string[], layout: TownLayout = DEFAULT_LAYOUT): string |
 }
 
 /** 기기에 기억해 두는 마지막 상태(포켓이 연결 없이도 열리게) */
-const SNAP_FIELDS = ['townId', 'townName', 'townOwnerId', 'towns', 'friends', 'me', 'projects', 'townProjects', 'xp', 'prefs', 'layout', 'inbox', 'drafts'] as const;
+const SNAP_FIELDS = ['townId', 'townName', 'townOwnerId', 'towns', 'friends', 'me', 'projects', 'townProjects', 'xp', 'prefs', 'layout', 'inbox', 'drafts', 'signals'] as const;
 
 let reloadTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -297,7 +302,7 @@ export const useApp = create<AppState>((set, get) => {
     boot: ({ mode, meId }) => {
       if (get().booted) return;
       if (mode === 'live' && meId) {
-        set({ mode, meId, booted: true, projects: [], messages: [], friends: [], xp: 0, townProjects: [], demoTowns: {}, towns: [], inbox: [], drafts: [] });
+        set({ mode, meId, booted: true, projects: [], messages: [], friends: [], xp: 0, townProjects: [], demoTowns: {}, towns: [], inbox: [], drafts: [], signals: NO_SIGNALS });
         void (async () => {
           // 마지막으로 본 상태를 먼저 보여 주고 뒤에서 새로 받는다
           const snap = await readSnapshot<Partial<AppState>>(meId);
@@ -331,7 +336,7 @@ export const useApp = create<AppState>((set, get) => {
         return;
       }
       try {
-        const [snap, inbox, drafts] = await Promise.all([loadTown(meId), loadInbox(), loadDrafts(localToday())]);
+        const [snap, inbox, drafts, signals] = await Promise.all([loadTown(meId), loadInbox(), loadDrafts(localToday()), loadSignals()]);
         // 불러오는 사이 새로 체크한 것이 있으면 그 요청이 끝난 뒤의 다시 불러오기에 맡긴다
         if ((await pendingOps(meId)).length) return;
         const prev = get();
@@ -351,6 +356,7 @@ export const useApp = create<AppState>((set, get) => {
           layout: snap.layout,
           inbox,
           drafts,
+          signals,
           me: snap.me,
           friends: snap.friends.map((f) => {
             const s = status.get(f.id);
@@ -362,6 +368,19 @@ export const useApp = create<AppState>((set, get) => {
       } catch (e) {
         get().notify(friendlyError(e), 'warn');
       }
+    },
+
+    // ───────── 신호 ─────────
+    cheer: (projectId) => {
+      const s = get();
+      set({ signals: { ...s.signals, cheered: [...new Set([...s.signals.cheered, projectId])], feed: s.signals.feed.map((f) => (f.projectId === projectId ? { ...f, cheered: true } : f)) } });
+      get().notify('꽃다발을 놓고 왔어요', 'good');
+      get().logEvent('cheer');
+      queued('cheer', { p_project: projectId });
+    },
+    saveNotifyPrefs: (p) => {
+      set({ signals: { ...get().signals, notifyPrefs: p } });
+      remote(() => live.saveNotifyPrefs(p));
     },
 
     // ───────── 초안 ─────────
@@ -896,6 +915,12 @@ useApp.subscribe((s, prev) => {
 /** 마을 지도에 서 있는 모든 프로젝트(내 것 + 친구 것) */
 export const mapProjects = (s: Pick<AppState, 'projects' | 'townProjects'>, now = Date.now()) =>
   [...s.projects, ...s.townProjects].filter((p) => edit.onMap(p, now));
+
+/** 등불이 켜진 날: 서버 기록 + 방금 이 화면에서 끝낸 것 */
+export const litDays = (s: Pick<AppState, 'signals' | 'projects'>): ISODate[] => [
+  ...s.signals.activeDays,
+  ...s.projects.flatMap((p) => p.quests).flatMap((q) => (q.status === 'done' && q.doneOn ? [q.doneOn] : [])),
+];
 
 /** 진행 중인 내 프로젝트(완공·철거 끝 제외) */
 export const activeProjects = (ps: Project[]) => ps.filter((p) => p.status !== 'archived' && !p.hallAt);

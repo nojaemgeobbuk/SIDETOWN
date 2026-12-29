@@ -5,10 +5,12 @@ import Link from 'next/link';
 import { dowLabel, md, minutesLabel } from '@/lib/plan';
 import { todayView, type TodayRef } from '@/lib/pocket';
 import { activeProjects, useApp } from '@/store/useApp';
+import FirstWeek from './FirstWeek';
+import Lantern from './Lantern';
 import BuildingImg from './BuildingImg';
 import QuestRow from './QuestRow';
 
-export default function TodayTab({ openProject, openInbox, openAdd }: { openProject: (id: string) => void; openInbox: () => void; openAdd: () => void; openSettings: () => void }) {
+export default function TodayTab({ openProject, openInbox, openAdd, openSettings, openTown, openReport }: { openProject: (id: string) => void; openInbox: () => void; openAdd: () => void; openSettings: () => void; openTown: () => void; openReport: () => void }) {
   const projects = useApp((s) => s.projects);
   const today = useApp((s) => s.today);
   const inbox = useApp((s) => s.inbox);
@@ -44,6 +46,8 @@ export default function TodayTab({ openProject, openInbox, openAdd }: { openProj
         )}
       </section>
 
+      <FirstWeek go={(k) => (k === 'install' ? openSettings() : k === 'quick' ? openAdd() : k === 'invite' ? openTown() : openReport())} />
+
       {v.todo.length > 0 && (
         <section aria-label="오늘 퀘스트">
           <ul className="pk-list">{v.todo.map((r) => <QuestRow key={r.quest.id} item={r} onDone={(ref) => setCheer({ ref, at: Date.now() })} />)}</ul>
@@ -69,6 +73,8 @@ export default function TodayTab({ openProject, openInbox, openAdd }: { openProj
         </section>
       )}
 
+      {!none && <Lantern />}
+      {!none && <button className="card pk-link" onClick={openReport}><span>이번 주 돌아보기</span><span className="muted">주간 리포트</span></button>}
       {inbox.length > 0 && <button className="card pk-link" onClick={openInbox}><span>받은함에 {inbox.length}개가 기다려요</span><span className="muted">정리하기</span></button>}
 
       {v.done.length > 0 && (

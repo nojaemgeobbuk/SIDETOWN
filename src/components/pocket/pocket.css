@@ -99,3 +99,31 @@
 @media (prefers-reduced-motion: reduce) { .pk-growth-art .from { display: none; } }
 .pk-draft { display: flex; align-items: center; padding-right: 8px; }
 .pk-draft a { flex: 1; min-width: 0; padding: 14px; display: flex; flex-direction: column; gap: 4px; text-decoration: none; color: var(--text); font-size: 14px; }
+
+/* 신호: 등불·첫 7일·주간 리포트·알림 설정 */
+.pk-lantern, .pk-first { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; font-size: 14px; }
+.pk-lantern-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pk-lantern ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(7, 1fr); }
+.pk-lantern li { display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
+.pk-lantern i { width: 14px; height: 18px; border-radius: 3px; background: var(--border); }
+.pk-lantern li.on i { background: var(--amber); box-shadow: 0 0 14px rgba(244, 176, 62, 0.65); }
+.pk-lantern li.on { color: var(--amber); }
+.pk-first ol { list-style: none; margin: 0; padding: 0; }
+.pk-first li button { width: 100%; min-height: 44px; display: flex; align-items: center; gap: 12px; border: none; background: none; padding: 0; text-align: left; font-size: 14px; }
+.pk-first li button span { width: 30px; font-size: 12px; color: var(--amber); }
+.pk-first li button.done { color: var(--muted); text-decoration: line-through; cursor: default; }
+.pk-first li button.done span { color: var(--mint); }
+.pk-feed { display: flex; align-items: center; gap: 10px; padding: 12px 14px; font-size: 14px; line-height: 1.5; }
+.pk-feed .btn { height: 38px; flex-shrink: 0; }
+.pk-plain { list-style: none; margin: 0; padding: 0; font-size: 14px; line-height: 2; }
+.pk-week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; }
+.pk-week button { height: 40px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); font-size: 13px; padding: 0; }
+.pk-week button[aria-pressed='true'] { background: var(--amber); color: var(--amber-ink); border-color: var(--amber); font-weight: 700; }
+.pk-install a.btn { text-decoration: none; }
+.pk-prefs { list-style: none; margin: 0; padding: 0; }
+.pk-prefs li { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 56px; border-top: 1px solid var(--line); }
+.pk-prefs label { display: flex; align-items: center; gap: 12px; flex: 1; }
+.pk-prefs label span span { display: block; }
+.pk-prefs input[type='checkbox'] { width: 20px; height: 20px; accent-color: var(--amber); }
+.pk-prefs input[type='time'] { width: 128px; padding: 6px 8px; }
+.pk-inline { border: none; background: none; padding: 0; color: var(--amber); text-decoration: underline; font-size: inherit; }

@@ -9,7 +9,7 @@ import { toFriend, type Friend, type Message } from './social';
 import { DEFAULT_PREFS, type PlanPrefs } from './plan';
 import { DEFAULT_LAYOUT, type PlaceKind, type TownLayout } from '@/town/map';
 import { readPlanObject, type DraftProject } from './import-plan';
-import type { Avatar, InboxItem, ISODate, Milestone, Project, Quest, RescheduleScope, TownSummary } from './types';
+import type { Avatar, FeedItem, InboxItem, NotificationPrefs, Onboarding, ISODate, Milestone, Project, Quest, RescheduleScope, TownSummary } from './types';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Row = Record<string, any>;
@@ -214,6 +214,39 @@ export async function loadDrafts(today: ISODate): Promise<Draft[]> {
   });
 }
 
+export interface Signals {
+  /** 퀘스트를 끝낸 날들 */
+  activeDays: ISODate[];
+  /** 마을 사람별 오늘 등불 */
+  lanterns: Record<string, boolean>;
+  feed: FeedItem[];
+  onboarding: Onboarding | null;
+  notifyPrefs: NotificationPrefs | null;
+  /** 최근 사흘 안에 응원받은 프로젝트(꽃다발) */
+  cheered: string[];
+}
+export const NO_SIGNALS: Signals = { activeDays: [], lanterns: {}, feed: [], onboarding: null, notifyPrefs: null, cheered: [] };
+
+/** v2.0 신호. 하나가 실패해도(마이그레이션 전 등) 나머지는 보여 준다 */
+export async function loadSignals(): Promise<Signals> {
+  const sb = supabaseBrowser();
+  const [days, lamps, feed, onb, prefs, cheers] = await Promise.all([
+    sb.rpc('my_active_days'), sb.rpc('town_lanterns'), sb.rpc('town_feed', { p_limit: 30 }), sb.rpc('my_onboarding'),
+    sb.from('notification_prefs').select('*').maybeSingle(),
+    sb.from('cheers').select('project_id').gt('created_at', new Date(Date.now() - 3 * 86_400_000).toISOString()).limit(200),
+  ]);
+  const o = onb.data as Row | null;
+  const p = prefs.data as Row | null;
+  return {
+    activeDays: (days.data as ISODate[] | null) ?? [],
+    lanterns: (lamps.data as Record<string, boolean> | null) ?? {},
+    feed: ((feed.data as Row[] | null) ?? []).map((r) => ({ id: r.id, kind: r.kind, userId: r.user_id, projectId: r.project_id, projectTitle: r.project_title, title: opt(r.title), at: r.at, cheered: r.cheered })),
+    onboarding: o ? { startedAt: opt(o.started_at), installed: o.installed, push: o.push, project: o.project, quickAdd: o.quick_add, invite: o.invite, report: o.report, hidden: o.hidden } : null,
+    notifyPrefs: p ? { morning: p.morning, morningAt: String(p.morning_at).slice(0, 5), evening: p.evening, eveningAt: String(p.evening_at).slice(0, 5), friends: p.friends, decay: p.decay, weekly: p.weekly } : null,
+    cheered: [...new Set(((cheers.data as Row[] | null) ?? []).map((r) => r.project_id as string))],
+  };
+}
+
 const rpc = async <T = unknown,>(fn: string, args: Record<string, unknown>): Promise<T> =>
   unwrap((await supabaseBrowser().rpc(fn, args)) as any) as T;
 
@@ -247,6 +280,13 @@ export const live = {
   send: async (op: { fn: string; args: Record<string, unknown> }): Promise<void> => {
     await rpc(op.fn, op.args);
   },
+  cheer: (projectId: string) => rpc<boolean>('cheer', { p_project: projectId }),
+  savePush: (s: PushSubscriptionJSON) => rpc('save_push_subscription', { p_endpoint: s.endpoint, p_p256dh: s.keys?.p256dh, p_auth: s.keys?.auth }),
+  deletePush: (endpoint: string) => rpc('delete_push_subscription', { p_endpoint: endpoint }),
+  saveNotifyPrefs: (p: NotificationPrefs) =>
+    rpc('save_notification_prefs', { p: { morning: p.morning, morning_at: p.morningAt, evening: p.evening, evening_at: p.eveningAt, friends: p.friends, decay: p.decay, weekly: p.weekly } }),
+  markClicked: (id: string) => rpc('mark_notification_clicked', { p_id: id }),
+  calendarToken: (rotate = false) => rpc<string>('calendar_token', { p_rotate: rotate }),
   logEvent: (name: string, surface: 'web' | 'pocket', props: Record<string, unknown> = {}) => rpc('log_event', { p_name: name, p_surface: surface, p_props: props }),
   startWork: (projectId: string, questId?: string) => rpc('start_work', { p_project: projectId, p_quest: questId ?? null }),
   completeMilestone: (milestoneId: string, evidence: string) =>

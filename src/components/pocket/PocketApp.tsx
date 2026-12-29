@@ -16,16 +16,19 @@ import QuickAdd from './QuickAdd';
 import SettingsSheet from './SettingsSheet';
 import TodayTab from './TodayTab';
 import TownTab from './TownTab';
+import WeeklyReport from './WeeklyReport';
 import { isStandalone } from './install';
+import { live } from '@/lib/live';
 
 export type Tab = 'today' | 'inbox' | 'projects' | 'town';
 const TABS: Tab[] = ['today', 'inbox', 'projects', 'town'];
 
 /** SideTown 포켓: 휴대폰에서 기록·처리·확인만 빠르게(기획서 v2.0 해결책 1). 데이터는 웹과 같은 스토어를 쓴다 */
-export default function PocketApp({ mode, meId, shared, openAdd, tab: initialTab }: { mode: Mode; meId?: string; shared: string; openAdd: boolean; tab: string }) {
+export default function PocketApp({ mode, meId, shared, openAdd, tab: initialTab, view, clicked }: { mode: Mode; meId?: string; shared: string; openAdd: boolean; tab: string; view: string; clicked: string }) {
   const [tab, setTab] = useState<Tab>(TABS.includes(initialTab as Tab) ? (initialTab as Tab) : 'today');
   const [adding, setAdding] = useState<{ text: string; projectId?: string; source: 'pocket' | 'share' } | null>(openAdd ? { text: shared, source: shared ? 'share' : 'pocket' } : null);
   const [settings, setSettings] = useState(false);
+  const [report, setReport] = useState(view === 'week');
   const [projectId, setProjectId] = useState<string | null>(null);
   const projects = useApp((s) => s.projects);
   const today = useApp((s) => s.today);
@@ -44,6 +47,25 @@ export default function PocketApp({ mode, meId, shared, openAdd, tab: initialTab
     // 공유·바로가기로 들어온 주소는 정리해, 새로고침 때 같은 내용이 또 열리지 않게 한다
     if (window.location.search) window.history.replaceState(null, '', '/pocket');
   }, []);
+
+  // 알림을 눌러 들어온 경우: 누름을 기록하고(저녁 알림 자동 줄이기에 쓰임) 그 화면으로
+  useEffect(() => {
+    if (mode !== 'live') return;
+    const mark = (id: string | null) => {
+      if (id && /^[0-9a-f-]{36}$/.test(id)) live.markClicked(id).catch(() => undefined);
+    };
+    mark(clicked);
+    const onMessage = (e: MessageEvent) => {
+      if (e.data?.type !== 'notification') return;
+      const q = new URL(String(e.data.url), window.location.origin).searchParams;
+      mark(q.get('n'));
+      const t = q.get('tab') as Tab | null;
+      setTab(t && TABS.includes(t) ? t : 'today');
+      setReport(q.get('view') === 'week');
+    };
+    navigator.serviceWorker?.addEventListener('message', onMessage);
+    return () => navigator.serviceWorker?.removeEventListener('message', onMessage);
+  }, [mode, clicked]);
 
   // 하루에 한 번 이상 열었는지(재방문 지표)
   const ready = mode === 'live' && !!townId;
@@ -98,7 +120,7 @@ export default function PocketApp({ mode, meId, shared, openAdd, tab: initialTab
       </header>
 
       <main className="pk-main">
-        {mode === 'live' && !townId ? <Loading /> : tab === 'today' ? <TodayTab openProject={openProject} openInbox={() => go('inbox')} openAdd={() => setAdding({ text: '', source: 'pocket' })} openSettings={() => setSettings(true)} />
+        {mode === 'live' && !townId ? <Loading /> : tab === 'today' ? <TodayTab openProject={openProject} openInbox={() => go('inbox')} openAdd={() => setAdding({ text: '', source: 'pocket' })} openSettings={() => setSettings(true)} openTown={() => go('town')} openReport={() => setReport(true)} />
           : tab === 'inbox' ? <InboxTab />
           : tab === 'projects' ? <ProjectsTab projectId={projectId} setProjectId={setProjectId} addTo={(id) => setAdding({ text: '', projectId: id, source: 'pocket' })} />
           : <TownTab />}
@@ -115,6 +137,7 @@ export default function PocketApp({ mode, meId, shared, openAdd, tab: initialTab
 
       {adding && <QuickAdd key={adding.text + (adding.projectId ?? '')} initial={adding.text} projectId={adding.projectId} source={adding.source} onClose={() => setAdding(null)} />}
       {settings && <SettingsSheet mode={mode} onClose={() => setSettings(false)} />}
+      {report && (mode === 'demo' || townId) && <WeeklyReport onClose={() => setReport(false)} />}
       <GrowthScene />
       <Toaster />
     </div>

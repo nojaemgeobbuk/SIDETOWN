@@ -12,5 +12,5 @@ export default async function PocketPage({ searchParams }: { searchParams: Promi
   const q = new URLSearchParams(Object.entries(sp).filter((e): e is [string, string] => typeof e[1] === 'string')).toString();
   const meId = hasSupabase ? await requireMember(`/pocket${q ? `?${q}` : ''}`) : undefined;
   const shared = [...new Set([one('share_title'), one('share_text'), one('share_url')].map((s) => s.trim()).filter(Boolean))].join(' ').slice(0, 500);
-  return <PocketApp mode={meId ? 'live' : 'demo'} meId={meId} shared={shared} openAdd={one('add') === '1' || !!shared} tab={one('tab')} />;
+  return <PocketApp mode={meId ? 'live' : 'demo'} meId={meId} shared={shared} openAdd={one('add') === '1' || !!shared} tab={one('tab')} view={one('view')} clicked={one('n')} />;
 }
