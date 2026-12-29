@@ -105,10 +105,13 @@ begin
   return res;
 end $$;
 
--- 받은함 → 퀘스트. 이미 옮긴 항목이면 그 퀘스트를 그대로 돌려준다
+-- 받은함 → 퀘스트. 이미 옮긴 항목이면 그 퀘스트를 그대로 돌려준다.
+-- 기기에서 정한 id를 사용해 보낼 함의 뒤이은 퀘스트 요청을 이어 준다.
 create or replace function public.triage_inbox(p_item uuid, p_project uuid, p_quest jsonb) returns uuid
 language plpgsql security definer set search_path = public as $$
-declare uid uuid := public.require_user(); it public.inbox_items; mid uuid; qid uuid;
+declare
+  uid uuid := public.require_user(); it public.inbox_items; mid uuid; qid uuid;
+  want uuid := nullif(p_quest->>'id', '')::uuid;
 begin
   select * into it from public.inbox_items where id = p_item for update;
   if it.id is null or it.user_id <> uid then raise exception 'forbidden' using errcode = '42501'; end if;
@@ -119,6 +122,10 @@ begin
    order by (m.status = 'active') desc, m.position limit 1;
   if mid is null then raise exception 'project not editable' using errcode = '22023'; end if;
   qid := public.add_quest(mid, p_quest || jsonb_build_object('title', left(coalesce(nullif(trim(p_quest->>'title'), ''), it.body), 80)));
+  if want is not null then
+    update public.quests set id = want where id = qid;
+    qid := want;
+  end if;
   update public.inbox_items set status = 'done', quest_id = qid, closed_at = now() where id = it.id;
   return qid;
 end $$;

@@ -1,8 +1,7 @@
 /* SideTown 포켓 서비스 워커: 연결이 없어도 포켓이 열리게, 푸시 알림 표시.
  * 화면(HTML)은 늘 네트워크 먼저. 데이터 요청(Supabase·/api)은 건드리지 않는다. */
-const VERSION = 'v1';
-const STATIC = `sidetown-static-${VERSION}`;
-const PAGES = `sidetown-pages-${VERSION}`;
+const STATIC = 'sidetown-static-v1';
+const PAGES = 'sidetown-pages-v2';
 const MAX_STATIC = 200;
 
 self.addEventListener('install', () => self.skipWaiting());
@@ -32,12 +31,12 @@ async function staticFirst(req) {
   return res;
 }
 
-async function pocketPage(req) {
+async function pocketPage(req, url) {
   const cache = await caches.open(PAGES);
   try {
     const res = await fetch(req);
-    // 로그인 화면으로 넘어간 응답은 기억하지 않는다
-    if (res.ok && !res.redirected) await cache.put('/pocket', res.clone());
+    // 공유·알림 주소와 로그인 리다이렉트는 오프라인 시작 화면으로 저장하지 않는다
+    if (res.ok && !res.redirected && !url.search) await cache.put('/pocket', res.clone());
     return res;
   } catch (err) {
     const hit = await cache.match('/pocket');
@@ -52,7 +51,7 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
   if (req.mode === 'navigate') {
-    if (url.pathname === '/pocket') e.respondWith(pocketPage(req));
+    if (url.pathname === '/pocket') e.respondWith(pocketPage(req, url));
     return;
   }
   if (/^\/(_next\/static|assets|icons)\//.test(url.pathname)) e.respondWith(staticFirst(req));

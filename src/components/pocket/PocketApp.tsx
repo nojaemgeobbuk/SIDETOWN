@@ -23,12 +23,16 @@ import { live } from '@/lib/live';
 export type Tab = 'today' | 'inbox' | 'projects' | 'town';
 const TABS: Tab[] = ['today', 'inbox', 'projects', 'town'];
 
+function pocketTab(value: string | null): Tab {
+  return TABS.find((tab) => tab === value) ?? 'today';
+}
+
 /** SideTown 포켓: 휴대폰에서 기록·처리·확인만 빠르게(기획서 v2.0 해결책 1). 데이터는 웹과 같은 스토어를 쓴다 */
-export default function PocketApp({ mode, meId, shared, openAdd, tab: initialTab, view, clicked }: { mode: Mode; meId?: string; shared: string; openAdd: boolean; tab: string; view: string; clicked: string }) {
-  const [tab, setTab] = useState<Tab>(TABS.includes(initialTab as Tab) ? (initialTab as Tab) : 'today');
-  const [adding, setAdding] = useState<{ text: string; projectId?: string; source: 'pocket' | 'share' } | null>(openAdd ? { text: shared, source: shared ? 'share' : 'pocket' } : null);
+export default function PocketApp({ mode, meId }: { mode: Mode; meId?: string }) {
+  const [tab, setTab] = useState<Tab>('today');
+  const [adding, setAdding] = useState<{ text: string; projectId?: string; source: 'pocket' | 'share' } | null>(null);
   const [settings, setSettings] = useState(false);
-  const [report, setReport] = useState(view === 'week');
+  const [report, setReport] = useState(false);
   const [projectId, setProjectId] = useState<string | null>(null);
   const projects = useApp((s) => s.projects);
   const today = useApp((s) => s.today);
@@ -44,28 +48,36 @@ export default function PocketApp({ mode, meId, shared, openAdd, tab: initialTab
     useApp.setState({ surface: 'pocket' });
     // 개발 중에는 서비스 워커가 옛 파일을 붙들어 헷갈리므로 배포판에서만 켠다
     if (process.env.NODE_ENV === 'production' && 'serviceWorker' in navigator) void navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' }).catch(() => undefined);
-    // 공유·바로가기로 들어온 주소는 정리해, 새로고침 때 같은 내용이 또 열리지 않게 한다
-    if (window.location.search) window.history.replaceState(null, '', '/pocket');
   }, []);
 
-  // 알림을 눌러 들어온 경우: 누름을 기록하고(저녁 알림 자동 줄이기에 쓰임) 그 화면으로
+  // 실제 주소에서 읽어야 오프라인 화면에서도 새 공유·바로가기의 내용이 들어온다
   useEffect(() => {
-    if (mode !== 'live') return;
     const mark = (id: string | null) => {
-      if (id && /^[0-9a-f-]{36}$/.test(id)) live.markClicked(id).catch(() => undefined);
+      if (mode === 'live' && id && /^[0-9a-f-]{36}$/.test(id)) live.markClicked(id).catch(() => undefined);
     };
-    mark(clicked);
+    if (window.location.search) {
+      const query = new URLSearchParams(window.location.search);
+      const shared = [...new Set(['share_title', 'share_text', 'share_url'].map((key) => query.get(key)?.trim()).filter(Boolean))].join(' ').slice(0, 500);
+      if (shared || query.get('add') === '1') {
+        setAdding({ text: shared, source: shared ? 'share' : 'pocket' });
+      }
+      setTab(pocketTab(query.get('tab')));
+      setReport(query.get('view') === 'week');
+      mark(query.get('n'));
+      window.history.replaceState(null, '', '/pocket');
+    }
+
+    if (mode !== 'live') return;
     const onMessage = (e: MessageEvent) => {
       if (e.data?.type !== 'notification') return;
-      const q = new URL(String(e.data.url), window.location.origin).searchParams;
-      mark(q.get('n'));
-      const t = q.get('tab') as Tab | null;
-      setTab(t && TABS.includes(t) ? t : 'today');
-      setReport(q.get('view') === 'week');
+      const query = new URL(String(e.data.url), window.location.origin).searchParams;
+      mark(query.get('n'));
+      setTab(pocketTab(query.get('tab')));
+      setReport(query.get('view') === 'week');
     };
     navigator.serviceWorker?.addEventListener('message', onMessage);
     return () => navigator.serviceWorker?.removeEventListener('message', onMessage);
-  }, [mode, clicked]);
+  }, [mode]);
 
   // 하루에 한 번 이상 열었는지(재방문 지표)
   const ready = mode === 'live' && !!townId;
@@ -146,8 +158,11 @@ export default function PocketApp({ mode, meId, shared, openAdd, tab: initialTab
 
 function Loading() {
   return (
-    <div className="pk-stack" aria-busy="true" aria-label="불러오는 중">
-      {[72, 64, 64].map((h, i) => <span key={i} className="pk-skel" style={{ height: h }} />)}
+    <div className="pk-stack">
+      <div className="pk-stack" aria-busy="true" aria-label="불러오는 중">
+        {[72, 64, 64].map((h, i) => <span key={i} className="pk-skel" style={{ height: h }} />)}
+      </div>
+      <button className="btn" onClick={() => void useApp.getState().reload()}>다시 불러오기</button>
     </div>
   );
 }

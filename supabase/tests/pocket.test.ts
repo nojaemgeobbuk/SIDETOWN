@@ -64,6 +64,16 @@ describe('받은함', () => {
     expect(row.title).toBe('도서전 신청 알아보기');
   });
 
+  it('받은함에서 옮긴 퀘스트를 기기의 id로 바로 완료할 수 있다', async () => {
+    const item = await add(A, { text: '오프라인에서 옮기기' }, 'key-inbox-offline');
+    const questId = '22222222-2222-4222-8222-222222222222';
+    const args = [item.id, pid, JSON.stringify({ id: questId, estimated_minutes: 20 })];
+    expect(await t.rpc(A, 'public.triage_inbox($1, $2, $3::jsonb)', args)).toBe(questId);
+    await t.rpc(A, "public.complete_quest($1, 'key-inbox-offline-done')", [questId]);
+    expect(await t.rpc(A, 'public.triage_inbox($1, $2, $3::jsonb)', args)).toBe(questId);
+    expect(await t.rows(A, 'select status from public.quests where id = $1', [questId])).toEqual([{ status: 'done' }]);
+  });
+
   it('표에 직접 쓸 수 없다', async () => {
     await expect(t.rows(A, `insert into public.inbox_items (user_id, body) values ($1, 'x')`, [A])).rejects.toThrow(/permission denied/);
     await expect(t.rows(A, `select * from public.client_ops`)).rejects.toThrow(/permission denied/);

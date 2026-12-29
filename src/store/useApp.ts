@@ -336,7 +336,12 @@ export const useApp = create<AppState>((set, get) => {
         return;
       }
       try {
-        const [snap, inbox, drafts, signals] = await Promise.all([loadTown(meId), loadInbox(), loadDrafts(localToday()), loadSignals()]);
+        const [snap, inbox, drafts, signals] = await Promise.all([
+          loadTown(meId),
+          loadInbox().catch(() => undefined),
+          loadDrafts(localToday()).catch(() => undefined),
+          loadSignals().catch(() => undefined),
+        ]);
         // 불러오는 사이 새로 체크한 것이 있으면 그 요청이 끝난 뒤의 다시 불러오기에 맡긴다
         if ((await pendingOps(meId)).length) return;
         const prev = get();
@@ -354,9 +359,9 @@ export const useApp = create<AppState>((set, get) => {
           townOwnerId: snap.ownerId,
           towns: snap.towns,
           layout: snap.layout,
-          inbox,
-          drafts,
-          signals,
+          inbox: inbox ?? prev.inbox,
+          drafts: drafts ?? prev.drafts,
+          signals: signals ?? prev.signals,
           me: snap.me,
           friends: snap.friends.map((f) => {
             const s = status.get(f.id);
@@ -459,14 +464,19 @@ export const useApp = create<AppState>((set, get) => {
         get().notify('이 프로젝트에는 지금 퀘스트를 더할 수 없어요', 'warn');
         return false;
       }
-      const r = edit.addQuest(p, ms.id, input, localId('q'));
+      const id = crypto.randomUUID();
+      const r = edit.addQuest(p, ms.id, input, id);
       if (!r.ok) {
         get().notify(r.error, 'warn');
         return false;
       }
       set({ projects: updateProject(s.projects, projectId, () => r.project), inbox: s.inbox.filter((i) => i.id !== itemId) });
       get().notify(`‘${p.title}’에 넣었어요`, 'good');
-      queued('triage_inbox', { p_item: itemId, p_project: projectId, p_quest: questPatch({ title: input.title, estimatedMinutes: input.estimatedMinutes ?? 30, scheduledStart: input.scheduledStart, due: input.due }) });
+      queued('triage_inbox', {
+        p_item: itemId,
+        p_project: projectId,
+        p_quest: { ...questPatch({ title: input.title, estimatedMinutes: input.estimatedMinutes ?? 30, scheduledStart: input.scheduledStart, due: input.due }), id },
+      });
       return true;
     },
     dismissInbox: (itemId) => {
