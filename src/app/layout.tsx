@@ -5,11 +5,14 @@ import { adsenseClient } from '@/lib/adsense';
 export const metadata: Metadata = {
   title: 'SideTown — 사이드 프로젝트 마을',
   description: '현실의 프로젝트를 퀘스트로 나누고, 완료할 때마다 마을이 자라는 웹앱',
+  icons: { icon: '/icons/icon-192.png', apple: '/icons/apple-touch-icon.png' },
+  appleWebApp: { capable: true, title: 'SideTown', statusBarStyle: 'black-translucent' },
 };
 
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
+  viewportFit: 'cover',
   themeColor: '#0E111B',
 };
 

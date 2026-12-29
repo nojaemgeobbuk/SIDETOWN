@@ -7,7 +7,7 @@ import { unreadCount } from '@/lib/social';
 import { useApp, type View } from '@/store/useApp';
 import AvatarImg from './AvatarImg';
 import { FocusMini } from './FocusOverlay';
-import { IconCalendar, IconCup, IconDown, IconMail, IconPlus, IconTown, IconTrophy, IconUser } from './icons';
+import { IconCalendar, IconCup, IconDown, IconMail, IconPhone, IconPlus, IconTown, IconTrophy, IconUser } from './icons';
 
 /** 마을·계획 화면이 같이 쓰는 상단 바, 왼쪽 메뉴, 모바일 아래 메뉴, 알림 */
 
@@ -156,6 +156,7 @@ export function Rail({ active }: { active: Active }) {
       <button className="icon-btn" aria-label="공용 카페 · 마을 게시판" aria-current={onTown && view?.kind === 'cafe' ? 'page' : undefined} onClick={() => go({ kind: 'cafe' })}><IconCup /></button>
       <button className="icon-btn" aria-label="내 집 · 캐릭터" aria-current={onTown && view?.kind === 'home' ? 'page' : undefined} onClick={() => go({ kind: 'home' })}><IconUser /></button>
       <button className="icon-btn" aria-label="명예의 전당" aria-current={onTown && view?.kind === 'hall' ? 'page' : undefined} onClick={() => go({ kind: 'hall' })}><IconTrophy /></button>
+      <Link href="/pocket" className="icon-btn" aria-label="포켓 · 휴대폰용 빠른 화면" title="포켓 · 휴대폰용 빠른 화면"><IconPhone /></Link>
     </nav>
   );
 }
@@ -177,6 +178,7 @@ export function MobileNav({ active }: { active: Active }) {
       {item('계획', <IconCalendar width={20} height={20} />, active === 'plan', undefined, '/plan')}
       {item('카페', <IconCup width={20} height={20} />, onTown && view?.kind === 'cafe', () => go({ kind: 'cafe' }))}
       {item('내 집', <IconUser width={20} height={20} />, onTown && view?.kind === 'home', () => go({ kind: 'home' }))}
+      {item('포켓', <IconPhone width={20} height={20} />, false, undefined, '/pocket')}
       {item('전당', <IconTrophy width={20} height={20} />, onTown && view?.kind === 'hall', () => go({ kind: 'hall' }))}
     </nav>
   );

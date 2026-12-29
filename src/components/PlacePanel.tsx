@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { addDays } from '@/lib/schedule';
 import { friendName, MESSAGE_MAX, relTime, thread, unreadCount, type Friend } from '@/lib/social';
@@ -322,6 +323,10 @@ function NewProject({ plotId, onClose }: { plotId: string; onClose: () => void }
           setSubmitting(false);
         }}
       >
+        <Link href="/import" className="card" style={{ display: 'flex', flexDirection: 'column', gap: 4, padding: '12px 14px', textDecoration: 'none', color: 'var(--text)', borderColor: 'var(--amber)' }}>
+          <b style={{ fontSize: 14 }}>초안으로 시작하기 ›</b>
+          <span className="muted" style={{ fontSize: 12, lineHeight: 1.5 }}>질문 3개에 답하거나, 쓰던 AI가 정리한 계획을 붙여넣고 고치기만 해요</span>
+        </Link>
         <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13 }}>
           <span style={{ fontWeight: 600 }}>무엇을 만들까요?</span>
           <input ref={titleRef} className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="예: 가계부 앱 출시" maxLength={60} />

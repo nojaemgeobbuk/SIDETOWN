@@ -8,7 +8,8 @@ import { supabaseBrowser } from './supabase/client';
 import { toFriend, type Friend, type Message } from './social';
 import { DEFAULT_PREFS, type PlanPrefs } from './plan';
 import { DEFAULT_LAYOUT, type PlaceKind, type TownLayout } from '@/town/map';
-import type { Avatar, ISODate, Milestone, Project, Quest, RescheduleScope, TownSummary } from './types';
+import { readPlanObject, type DraftProject } from './import-plan';
+import type { Avatar, FeedItem, InboxItem, NotificationPrefs, Onboarding, ISODate, Milestone, Project, Quest, RescheduleScope, TownSummary } from './types';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Row = Record<string, any>;
@@ -34,6 +35,9 @@ export interface TownSnapshot {
 export function localToday(timeZone?: string): ISODate {
   return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 }
+
+/** 시각 → 이 기기 시간대의 날짜 */
+export const localDate = (at: string): ISODate => new Date(at).toLocaleDateString('en-CA');
 
 const key = () => crypto.randomUUID();
 
@@ -69,6 +73,10 @@ export function friendlyError(e: unknown): string {
   if (/plot locked|bad plot/.test(m)) return '마을에 없는 부지예요. 새로고침해 주세요';
   if (/plot taken|duplicate key.*plot/.test(m)) return '그 부지에는 이미 건물이 있어요. 새로고침해 주세요';
   if (/cannot move/.test(m)) return '지금은 이 건물을 옮길 수 없어요';
+  if (/too many drafts/.test(m)) return '쌓인 초안이 많아요. 받은함에서 안 쓸 초안을 지워 주세요';
+  if (/draft closed|bad draft/.test(m)) return '이미 정리된 초안이에요. 새로 만들어 주세요';
+  if (/inbox full/.test(m)) return '받은함이 가득 찼어요. 먼저 몇 개를 정리해 주세요';
+  if (/Could not find the function|schema cache|does not exist/.test(m)) return '서버 업데이트가 아직 적용되지 않았어요(DB 마이그레이션 필요)';
   if (/forbidden/.test(m)) return '권한이 없어요';
   if (/not authenticated|JWT/.test(m)) return '로그인이 만료됐어요. 다시 로그인해 주세요';
   if (/Failed to fetch|NetworkError/.test(m)) return '연결이 불안정해요. 잠시 뒤에 다시 시도해 주세요';
@@ -90,6 +98,8 @@ function toQuest(r: Row): Quest {
     id: r.id, milestoneId: r.milestone_id, title: r.title, estimatedMinutes: r.estimated_minutes, status: r.status,
     scheduledStart: opt(r.scheduled_start), due: opt(r.due_date), baselineDue: opt(r.baseline_due_date), pinned: r.pinned || undefined,
     note: opt(r.note),
+    // 완료를 취소해도 completed_at은 남으므로 완료 상태일 때만 쓴다
+    doneOn: r.status === 'done' && r.completed_at ? localDate(r.completed_at) : undefined,
   };
 }
 
@@ -176,11 +186,72 @@ export async function loadTown(meId: string): Promise<TownSnapshot> {
   };
 }
 
+/** v2.0 포켓: 받은함. 마이그레이션 전이면 빈 목록 */
+export async function loadInbox(): Promise<InboxItem[]> {
+  const { data, error } = await supabaseBrowser().from('inbox_items').select('id, body, source, created_at').eq('status', 'open').order('created_at', { ascending: false }).limit(300);
+  if (error) return [];
+  return (data as Row[]).map((r) => ({ id: r.id, body: r.body, source: r.source, at: r.created_at }));
+}
+
+export type DraftSource = 'questions' | 'upload' | 'my_ai' | 'mcp';
+/** 착공을 기다리는 초안 */
+export interface Draft {
+  id: string;
+  source: DraftSource;
+  at: string;
+  projects: DraftProject[];
+  /** 이미 착공한 번호 → 프로젝트 id */
+  accepted: Record<string, string>;
+}
+
+export async function loadDrafts(today: ISODate): Promise<Draft[]> {
+  const { data, error } = await supabaseBrowser().from('project_drafts').select('id, plan, source, accepted, created_at').eq('status', 'open').order('created_at', { ascending: false });
+  if (error) return [];
+  return (data as Row[]).flatMap((r) => {
+    // 며칠 지난 초안은 지난 날짜가 오늘 이후로 다시 맞춰진다
+    const read = readPlanObject(r.plan, today);
+    return read.ok ? [{ id: r.id, source: r.source, at: r.created_at, projects: read.projects, accepted: r.accepted ?? {} }] : [];
+  });
+}
+
+export interface Signals {
+  /** 퀘스트를 끝낸 날들 */
+  activeDays: ISODate[];
+  /** 마을 사람별 오늘 등불 */
+  lanterns: Record<string, boolean>;
+  feed: FeedItem[];
+  onboarding: Onboarding | null;
+  notifyPrefs: NotificationPrefs | null;
+  /** 최근 사흘 안에 응원받은 프로젝트(꽃다발) */
+  cheered: string[];
+}
+export const NO_SIGNALS: Signals = { activeDays: [], lanterns: {}, feed: [], onboarding: null, notifyPrefs: null, cheered: [] };
+
+/** v2.0 신호. 하나가 실패해도(마이그레이션 전 등) 나머지는 보여 준다 */
+export async function loadSignals(): Promise<Signals> {
+  const sb = supabaseBrowser();
+  const [days, lamps, feed, onb, prefs, cheers] = await Promise.all([
+    sb.rpc('my_active_days'), sb.rpc('town_lanterns'), sb.rpc('town_feed', { p_limit: 30 }), sb.rpc('my_onboarding'),
+    sb.from('notification_prefs').select('*').maybeSingle(),
+    sb.from('cheers').select('project_id').gt('created_at', new Date(Date.now() - 3 * 86_400_000).toISOString()).limit(200),
+  ]);
+  const o = onb.data as Row | null;
+  const p = prefs.data as Row | null;
+  return {
+    activeDays: (days.data as ISODate[] | null) ?? [],
+    lanterns: (lamps.data as Record<string, boolean> | null) ?? {},
+    feed: ((feed.data as Row[] | null) ?? []).map((r) => ({ id: r.id, kind: r.kind, userId: r.user_id, projectId: r.project_id, projectTitle: r.project_title, title: opt(r.title), at: r.at, cheered: r.cheered })),
+    onboarding: o ? { startedAt: opt(o.started_at), installed: o.installed, push: o.push, project: o.project, quickAdd: o.quick_add, invite: o.invite, report: o.report, hidden: o.hidden } : null,
+    notifyPrefs: p ? { morning: p.morning, morningAt: String(p.morning_at).slice(0, 5), evening: p.evening, eveningAt: String(p.evening_at).slice(0, 5), friends: p.friends, decay: p.decay, weekly: p.weekly } : null,
+    cheered: [...new Set(((cheers.data as Row[] | null) ?? []).map((r) => r.project_id as string))],
+  };
+}
+
 const rpc = async <T = unknown,>(fn: string, args: Record<string, unknown>): Promise<T> =>
   unwrap((await supabaseBrowser().rpc(fn, args)) as any) as T;
 
 /** 앱의 퀘스트 패치 → DB 열 이름 */
-function questPatch(p: Partial<Quest>): Row {
+export function questPatch(p: Partial<Quest>): Row {
   const out: Row = {};
   if ('title' in p) out.title = p.title;
   if ('estimatedMinutes' in p) out.estimated_minutes = p.estimatedMinutes;
@@ -205,8 +276,18 @@ function milestonePatch(p: Partial<Milestone>): Row {
 }
 
 export const live = {
-  completeQuest: (questId: string) => rpc('complete_quest', { p_quest: questId, p_key: key() }),
-  reopenQuest: (questId: string) => rpc('reopen_quest', { p_quest: questId, p_key: key() }),
+  /** 보낼 함에 쌓인 요청 보내기 */
+  send: async (op: { fn: string; args: Record<string, unknown> }): Promise<void> => {
+    await rpc(op.fn, op.args);
+  },
+  cheer: (projectId: string) => rpc<boolean>('cheer', { p_project: projectId }),
+  savePush: (s: PushSubscriptionJSON) => rpc('save_push_subscription', { p_endpoint: s.endpoint, p_p256dh: s.keys?.p256dh, p_auth: s.keys?.auth }),
+  deletePush: (endpoint: string) => rpc('delete_push_subscription', { p_endpoint: endpoint }),
+  saveNotifyPrefs: (p: NotificationPrefs) =>
+    rpc('save_notification_prefs', { p: { morning: p.morning, morning_at: p.morningAt, evening: p.evening, evening_at: p.eveningAt, friends: p.friends, decay: p.decay, weekly: p.weekly } }),
+  markClicked: (id: string) => rpc('mark_notification_clicked', { p_id: id }),
+  calendarToken: (rotate = false) => rpc<string>('calendar_token', { p_rotate: rotate }),
+  logEvent: (name: string, surface: 'web' | 'pocket', props: Record<string, unknown> = {}) => rpc('log_event', { p_name: name, p_surface: surface, p_props: props }),
   startWork: (projectId: string, questId?: string) => rpc('start_work', { p_project: projectId, p_quest: questId ?? null }),
   completeMilestone: (milestoneId: string, evidence: string) =>
     rpc('complete_milestone', { p_milestone: milestoneId, p_evidence: evidence, p_key: key() }),
@@ -267,12 +348,22 @@ export const live = {
   createProject: (p: Project) =>
     rpc<string>('create_project', {
       p: {
-        title: p.title, building: p.building, color: p.color, definition_of_done: p.definitionOfDone, plot_id: p.plotId,
-        start_date: p.start, target_date: p.target, visibility: p.visibility ?? 'town',
-        milestones: p.milestones.map((m) => ({ title: m.title, criteria: m.criteria, weight: m.weight, start_date: m.start, target_date: m.target })),
+        ...projectPayload(p),
         first_quest: p.quests[0]
           ? { title: p.quests[0].title, estimated_minutes: p.quests[0].estimatedMinutes, due_date: p.quests[0].due ?? null }
           : undefined,
+      },
+    }),
+
+  saveDraft: (plan: unknown, source: DraftSource) => rpc<string>('save_draft', { p_plan: plan, p_source: source }),
+  discardDraft: (id: string) => rpc('discard_draft', { p_draft: id }),
+  acceptDraft: (id: string, index: number, p: Project) =>
+    rpc<string>('accept_draft', {
+      p_draft: id,
+      p_index: index,
+      p: {
+        ...projectPayload(p),
+        quests: p.quests.map((q) => ({ title: q.title, estimated_minutes: q.estimatedMinutes, milestone: p.milestones.findIndex((m) => m.id === q.milestoneId), scheduled_start: q.scheduledStart ?? null, due_date: q.due ?? null })),
       },
     }),
 
@@ -287,6 +378,14 @@ export const live = {
       p_changes: scheduleDiff(before, after),
     }),
 };
+
+function projectPayload(p: Project): Row {
+  return {
+    title: p.title, building: p.building, color: p.color, definition_of_done: p.definitionOfDone, plot_id: p.plotId,
+    start_date: p.start, target_date: p.target, visibility: p.visibility ?? 'town',
+    milestones: p.milestones.map((m) => ({ title: m.title, criteria: m.criteria, weight: m.weight, start_date: m.start, target_date: m.target })),
+  };
+}
 
 export function scheduleDiff(before: Project, after: Project) {
   const changes: { target_date?: string; milestones: Row[]; quests: Row[] } = { milestones: [], quests: [] };

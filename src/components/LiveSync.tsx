@@ -66,9 +66,9 @@ export default function LiveSync({ mode, meId }: { mode: Mode; meId?: string; pr
       .on('postgres_changes', { event: '*', schema: 'public', table: 'projects' }, reloadSoon)
       // 친구가 공용 건물을 옮겼을 때
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'towns' }, reloadSoon)
-      // 친구가 땅을 넓히면 바로 보이게
       .subscribe();
-
+    // 포켓·다른 기기에서 받은함이 바뀌었을 때(본인 행만 온다). v2.0 마이그레이션 전이면 이 구독만 실패하도록 채널을 나눈다
+    const box = sb.channel(`inbox:${meId}`).on('postgres_changes', { event: '*', schema: 'public', table: 'inbox_items' }, reloadSoon).subscribe();
     const pres = sb.channel(`presence:${townId}`, { config: { presence: { key: meId } } });
     pres
       .on('presence', { event: 'sync' }, () => {
@@ -89,9 +89,25 @@ export default function LiveSync({ mode, meId }: { mode: Mode; meId?: string; pr
       if (timer) clearTimeout(timer);
       channelRef.current = null;
       void sb.removeChannel(db);
+      void sb.removeChannel(box);
       void sb.removeChannel(pres);
     };
   }, [mode, meId, townId]);
+
+  // 첫 마을을 불러오는 데 실패해도 연결이 돌아오면 다시 시도한다
+  useEffect(() => {
+    if (mode !== 'live' || !meId) return;
+    const reload = () => void useApp.getState().reload();
+    const back = () => {
+      if (document.visibilityState === 'visible') reload();
+    };
+    document.addEventListener('visibilitychange', back);
+    window.addEventListener('online', reload);
+    return () => {
+      document.removeEventListener('visibilitychange', back);
+      window.removeEventListener('online', reload);
+    };
+  }, [mode, meId]);
 
   // 상태가 바뀌면(예: 집중 중인 건물 변경) 다시 알린다
   useEffect(() => {

@@ -177,6 +177,74 @@ export function makeDecor(p: Prop & { kind: DecorKind }): DecorNode {
       flat(g, x + 0.3, y + 0.53, 0.3, 0.02, 0xf4b03e, 23.5);
       break;
     }
+    case 'lantern': {
+      const on = v === 1;
+      box(g, x + 0.36, y + 0.36, 0, 0.28, 0.28, 4, STONE);
+      box(g, x + 0.45, y + 0.45, 4, 0.1, 0.1, 30, WOOD_DARK);
+      box(g, x + 0.33, y + 0.33, 34, 0.34, 0.34, 15, on ? 0xffc65c : 0x3a3f4d);
+      box(g, x + 0.28, y + 0.28, 49, 0.44, 0.44, 4, WOOD_DARK);
+      if (on) {
+        const glow = new Graphics();
+        const c = isoToScreen(x + 0.5, y + 0.5);
+        for (let r = 5; r >= 1; r--) glow.circle(c.x, c.y - 40, r * 11).fill({ color: 0xf4b03e, alpha: 0.06 });
+        glow.blendMode = 'add';
+        node.addChild(glow);
+        tick = (t) => {
+          glow.alpha = 0.85 + Math.sin(t * 2.3) * 0.15;
+        };
+      }
+      break;
+    }
+    case 'flag': {
+      box(g, x + 0.3, y + 0.3, 0, 0.4, 0.4, 5, STONE);
+      box(g, x + 0.46, y + 0.46, 5, 0.08, 0.08, 72, 0xb9b2a6);
+      box(g, x + 0.54, y + 0.47, 52, 0.75, 0.05, 22, 0xe8775a);
+      box(g, x + 0.75, y + 0.53, 59, 0.25, 0.02, 9, 0xf4b03e);
+      break;
+    }
+    case 'fountain': {
+      box(g, x + 0.1, y + 0.1, 0, 1.8, 1.8, 9, STONE);
+      flat(g, x + 0.28, y + 0.28, 1.44, 1.44, 0x2f7d95, 9.5);
+      box(g, x + 0.8, y + 0.8, 9, 0.4, 0.4, 20, 0x9a948d);
+      box(g, x + 0.6, y + 0.6, 29, 0.8, 0.8, 5, STONE);
+      flat(g, x + 0.68, y + 0.68, 0.64, 0.64, 0x49a3bb, 34.5);
+      const water = new Graphics();
+      node.addChild(water);
+      const c = isoToScreen(x + 1, y + 1);
+      tick = (t) => {
+        water.clear();
+        for (let i = 0; i < 10; i++) {
+          const k = (t * 0.7 + i / 10) % 1;
+          const a = i * 2.4;
+          water.rect(c.x + Math.cos(a) * k * 26 - 1.5, c.y - 36 - Math.sin(k * Math.PI) * 18 + k * 26 + Math.sin(a) * k * 9, 3, 3).fill({ color: 0xbfe6f0, alpha: 0.9 - k * 0.6 });
+        }
+      };
+      tick(0);
+      break;
+    }
+    case 'clock': {
+      box(g, x + 0.05, y + 0.05, 0, 0.9, 0.9, 8, STONE);
+      box(g, x + 0.16, y + 0.16, 8, 0.68, 0.68, 78, 0x7a4a38);
+      box(g, x + 0.08, y + 0.08, 86, 0.84, 0.84, 26, 0x8f5a43);
+      box(g, x + 0.22, y + 0.92, 91, 0.56, 0.03, 16, 0xffe3a1);
+      box(g, x + 0.92, y + 0.22, 91, 0.03, 0.56, 16, 0xffe3a1);
+      box(g, x + 0.02, y + 0.02, 112, 0.96, 0.96, 5, 0x3e5a4a);
+      box(g, x + 0.24, y + 0.24, 117, 0.52, 0.52, 14, 0x4c6d5a);
+      box(g, x + 0.45, y + 0.45, 131, 0.1, 0.1, 10, 0xf4b03e);
+      break;
+    }
+    case 'founder': {
+      box(g, x + 0.12, y + 0.47, 0, 0.08, 0.08, 30, WOOD_DARK);
+      box(g, x + 0.8, y + 0.47, 0, 0.08, 0.08, 30, WOOD_DARK);
+      box(g, x + 0.04, y + 0.48, 13, 0.92, 0.06, 17, 0xa3784a);
+      box(g, x + 0.38, y + 0.55, 17, 0.24, 0.02, 9, 0xf4b03e);
+      break;
+    }
+    case 'bouquet': {
+      box(g, x + 0.3, y + 0.3, 0, 0.36, 0.36, 9, 0xf2e6d0);
+      for (let i = 0; i < 6; i++) box(g, x + 0.24 + (i % 3) * 0.17, y + 0.28 + Math.floor(i / 3) * 0.2, 9 + (i % 2) * 3, 0.15, 0.15, 5, [0xe8775a, 0xf4b03e, 0xd77fa1][i % 3]);
+      break;
+    }
     case 'mailbox': {
       box(g, x + 0.46, y + 0.46, 0, 0.08, 0.08, 15, 0x5b3f28);
       box(g, x + 0.3, y + 0.38, 15, 0.42, 0.24, 9, 0xc0473a);

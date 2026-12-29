@@ -29,6 +29,8 @@ export interface Quest {
   baselineDue?: ISODate;
   pinned?: boolean;
   note?: string;
+  /** 끝낸 날(사용자 시간대). 완료 상태일 때만 뜻이 있다 */
+  doneOn?: ISODate;
 }
 
 /** 친구에게 보이는 범위: 비공개 · 겉모습만(이름·건물·단계) · 세부 일정까지 */
@@ -87,4 +89,47 @@ export interface RescheduleResult {
   movedQuestIds: string[];
   movedMilestoneIds: string[];
   conflicts: string[];
+}
+
+/** 알림 설정. 시각은 HH:MM */
+export interface NotificationPrefs {
+  morning: boolean;
+  morningAt: string;
+  evening: boolean;
+  eveningAt: string;
+  friends: boolean;
+  decay: boolean;
+  weekly: boolean;
+}
+
+/** 친구가 끝낸 일. title이 없으면 겉모습만 공개한 프로젝트 */
+export interface FeedItem {
+  id: string;
+  kind: 'quest' | 'milestone' | 'project';
+  userId: string;
+  projectId: string;
+  projectTitle: string;
+  title?: string;
+  at: string;
+  cheered: boolean;
+}
+
+/** 첫 7일 퀘스트 진행 */
+export interface Onboarding {
+  startedAt?: string;
+  installed: boolean;
+  push: boolean;
+  project: boolean;
+  quickAdd: boolean;
+  invite: boolean;
+  report: boolean;
+  hidden: boolean;
+}
+
+/** 받은함: 아직 프로젝트에 넣지 않은 메모·할 일·링크 */
+export interface InboxItem {
+  id: string;
+  body: string;
+  source: 'pocket' | 'web' | 'share' | 'mcp';
+  at: string;
 }

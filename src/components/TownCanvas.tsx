@@ -2,7 +2,10 @@
 
 import { useEffect, useRef } from 'react';
 import { buildingStage } from '@/lib/schedule';
-import { mapProjects, useApp } from '@/store/useApp';
+import { streak } from '@/lib/pocket';
+import { onboardingDone } from '@/lib/onboarding';
+import { rewardProps } from '@/town/map';
+import { litDays, mapProjects, useApp } from '@/store/useApp';
 import { useFocus } from '@/focus/useFocus';
 import type { BuildingVM, TownRenderer } from '@/town/TownRenderer';
 
@@ -15,6 +18,7 @@ export default function TownCanvas({ panelOpen }: { panelOpen: boolean }) {
   const townProjects = useApp((s) => s.townProjects);
   const friends = useApp((s) => s.friends);
   const layout = useApp((s) => s.layout);
+  const signals = useApp((s) => s.signals);
   const moving = useApp((s) => s.moving);
   const avatar = useApp((s) => s.me.avatar);
   const focusOpen = useFocus((s) => s.open);
@@ -102,6 +106,8 @@ export default function TownCanvas({ panelOpen }: { panelOpen: boolean }) {
       demolishEndsAt: p.status === 'demolishing' && p.demolishEndsAt ? new Date(p.demolishEndsAt).getTime() : undefined,
     }));
     r.setBuildings(vms);
+    const st = streak(litDays(s), s.today);
+    r.setRewards(rewardProps({ best: st.best, litToday: st.todayLit, founder: onboardingDone(s.signals.onboarding), cheeredPlots: vms.filter((v) => s.signals.cheered.includes(v.projectId)).map((v) => v.plotId) }));
   };
 
   const syncFriends = () => {
@@ -117,7 +123,7 @@ export default function TownCanvas({ panelOpen }: { panelOpen: boolean }) {
 
   useEffect(() => {
     sync();
-  }, [projects, townProjects, layout]);
+  }, [projects, townProjects, layout, signals]);
 
   // 건물 옮기기 모드
   useEffect(() => {

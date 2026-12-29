@@ -17,7 +17,7 @@ export async function requireMember(next: string): Promise<string> {
   // 초대 링크로 들어왔다가 로그인 중 주소를 잃었으면, 내 마을보다 그 초대를 먼저 보여 준다
   const pending = (await cookies()).get(INVITE_COOKIE)?.value;
   if (pending && /^[A-Za-z0-9]{16,128}$/.test(pending)) redirect(`/invite/${pending}`);
-  if (!(await hasAnyTown(uid))) redirect('/onboarding');
+  if (!(await hasAnyTown(uid))) redirect(next === '/' ? '/onboarding' : `/onboarding?next=${encodeURIComponent(next)}`);
   return uid;
 }
 

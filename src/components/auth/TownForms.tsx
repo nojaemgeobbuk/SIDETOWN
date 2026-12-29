@@ -15,7 +15,7 @@ function Field({ label, hint, ...rest }: { label: string; hint?: string } & Reac
 }
 
 /** 처음 온 사람: 닉네임 + 마을 이름 → 마을 만들기 */
-export function CreateTownForm() {
+export function CreateTownForm({ next = '/' }: { next?: string }) {
   const [nickname, setNickname] = useState('');
   const [town, setTown] = useState('');
   const [busy, setBusy] = useState(false);
@@ -34,7 +34,7 @@ export function CreateTownForm() {
           setBusy(false);
           return;
         }
-        window.location.assign('/');
+        window.location.assign(next);
       }}
     >
       <Field label="마을에서 불릴 이름" value={nickname} onChange={(e) => setNickname(e.target.value)} maxLength={20} placeholder="예: 재민" autoFocus required />

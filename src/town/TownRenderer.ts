@@ -179,6 +179,8 @@ export class TownRenderer {
   private moving: { from: string } | null = null;
   /** 움직이는 꾸밈(모닥불·배) */
   private decorTicks: ((t: number) => void)[] = [];
+  private rewards: ReturnType<typeof makeDecor>[] = [];
+  private rewardsKey = '';
   private objects = new Container();
   private labels = new Container();
   private tex: Record<string, Texture> = {};
@@ -475,6 +477,27 @@ export class TownRenderer {
 
   private drawProps() {
     for (const p of PROPS) this.placeProp(p);
+  }
+
+  /** 기록으로 열리는 꾸밈(등불·깃발·꽃다발…). 내용이 바뀔 때만 다시 그린다 */
+  setRewards(props: Prop[]) {
+    if (!this.app.renderer || this.destroyed) return;
+    const key = JSON.stringify(props);
+    if (key === this.rewardsKey) return;
+    this.rewardsKey = key;
+    for (const r of this.rewards) {
+      if (r.tick) this.decorTicks.splice(this.decorTicks.indexOf(r.tick), 1);
+      r.node.destroy({ children: true });
+    }
+    this.rewards = props.map((p) => {
+      const d = makeDecor(p as Prop & { kind: DecorKind });
+      d.node.eventMode = 'none';
+      // 꽃다발은 건물 그림 앞에 놓인다
+      d.node.zIndex = p.x + (p.w ?? 1) + p.y + (p.h ?? 1) - (p.kind === 'bouquet' ? -1 : 0.2);
+      this.objects.addChild(d.node);
+      if (d.tick) this.decorTicks.push(d.tick);
+      return d;
+    });
   }
 
   private placeProp(p: Prop) {

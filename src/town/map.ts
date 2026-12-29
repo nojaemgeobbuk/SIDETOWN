@@ -31,7 +31,8 @@ export type SpriteProp = 'tree' | 'lamp' | 'bench' | 'planter' | 'tree-autumn' |
 /** 코드로 그리는 꾸밈 요소(복셀) */
 export type DecorKind =
   | 'flowers' | 'rock' | 'fence' | 'crates' | 'haybale' | 'well' | 'campfire' | 'signpost'
-  | 'mailbox' | 'boat' | 'dock' | 'lily' | 'stall' | 'picnic' | 'pumpkins';
+  | 'mailbox' | 'boat' | 'dock' | 'lily' | 'stall' | 'picnic' | 'pumpkins'
+  | 'lantern' | 'flag' | 'fountain' | 'clock' | 'founder' | 'bouquet';
 
 export interface Prop {
   kind: SpriteProp | DecorKind;
@@ -169,6 +170,24 @@ export const PROPS: Prop[] = [
   { kind: 'bush', x: 0, y: 27 },
   { kind: 'rock', x: 14, y: 31, v: 1 },
 ];
+
+/**
+ * 기록으로 열리는 꾸밈(v2.0 마을 등불). 7일 깃발·30일 분수·100일 시계탑, 첫 7일을 마치면 개촌자 표지판,
+ * 내 집 앞 등불, 응원받은 건물 앞 꽃다발. 보는 사람마다 다르므로 지도에 박아 두지 않고 그때그때 만든다.
+ */
+export function rewardProps(r: { best: number; litToday: boolean; founder: boolean; cheeredPlots: string[] }): Prop[] {
+  const home = STATIC_BUILDINGS.find((s) => s.kind === 'home')!.plot;
+  const out: Prop[] = [{ kind: 'lantern', x: home.x - 1, y: home.y + home.h - 1, v: r.litToday ? 1 : 0 }];
+  if (r.best >= 7) out.push({ kind: 'flag', x: 16, y: 16 });
+  if (r.best >= 30) out.push({ kind: 'fountain', x: 18, y: 15, w: 2, h: 2 });
+  if (r.best >= 100) out.push({ kind: 'clock', x: 11, y: 22 });
+  if (r.founder) out.push({ kind: 'founder', x: 9, y: 16 });
+  for (const id of r.cheeredPlots) {
+    const p = plotById(id);
+    if (p) out.push({ kind: 'bouquet', x: p.x + p.w - 1.1, y: p.y + p.h - 0.4 });
+  }
+  return out;
+}
 
 /** 물 위에 떠 있는 꾸밈(지면 층에 그리고 길 막기와 무관) */
 export const FLAT_DECOR: Prop['kind'][] = ['lily', 'dock', 'boat', 'picnic'];
