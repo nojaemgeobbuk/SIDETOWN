@@ -30,6 +30,7 @@ export default function PocketApp({ mode, meId, shared, openAdd, tab: initialTab
   const projects = useApp((s) => s.projects);
   const today = useApp((s) => s.today);
   const inbox = useApp((s) => s.inbox);
+  const drafts = useApp((s) => s.drafts);
   const xp = useApp((s) => s.xp);
   const pending = useApp((s) => s.pending);
   const townId = useApp((s) => s.townId);
@@ -107,7 +108,7 @@ export default function PocketApp({ mode, meId, shared, openAdd, tab: initialTab
       <button className="pk-fab" aria-label="빠른 추가" onClick={() => setAdding({ text: '', projectId: tab === 'projects' ? projectId ?? undefined : undefined, source: 'pocket' })}><IconPlus width={26} height={26} /></button>
       <nav className="pk-nav" aria-label="포켓 메뉴">
         {nav('today', '오늘', <IconSun />)}
-        {nav('inbox', '받은함', <IconInbox />, inbox.length)}
+        {nav('inbox', '받은함', <IconInbox />, inbox.length + drafts.length)}
         {nav('projects', '프로젝트', <IconList />)}
         {nav('town', '마을', <IconTown />)}
       </nav>

@@ -53,8 +53,8 @@ export default function TodayTab({ openProject, openInbox, openAdd }: { openProj
 
       {none ? (
         <section className="card pk-empty">
-          <p>계획은 웹에서 천천히 세우고, 포켓에서는 기록하고 끝내기만 하면 돼요. 떠오른 일은 지금 받은함에 적어 둘 수 있어요.</p>
-          <Link className="btn btn-primary" href="/">웹에서 첫 프로젝트 착공하기</Link>
+          <p>질문 3개에 답하거나 쓰던 AI가 정리한 계획을 붙여넣으면 초안이 나와요. 고치기만 하고 착공하세요.</p>
+          <Link className="btn btn-primary" href="/import">초안으로 첫 건물 짓기</Link>
           <button className="btn" onClick={openAdd}>한 줄 적어 두기</button>
         </section>
       ) : v.suggestions.length > 0 ? (

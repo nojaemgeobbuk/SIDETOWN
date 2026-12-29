@@ -97,3 +97,5 @@
 .pk-skel { display: block; border-radius: 12px; background: var(--card); animation: pk-pulse 1.4s ease-in-out infinite; }
 @keyframes pk-pulse { 50% { opacity: 0.5; } }
 @media (prefers-reduced-motion: reduce) { .pk-growth-art .from { display: none; } }
+.pk-draft { display: flex; align-items: center; padding-right: 8px; }
+.pk-draft a { flex: 1; min-width: 0; padding: 14px; display: flex; flex-direction: column; gap: 4px; text-decoration: none; color: var(--text); font-size: 14px; }

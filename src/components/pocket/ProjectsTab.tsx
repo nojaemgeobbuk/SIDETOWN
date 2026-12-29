@@ -37,7 +37,7 @@ export default function ProjectsTab({ projectId, setProjectId, addTo }: { projec
           </button>
         );
       })}
-      <Link className="btn" href="/">＋ 새 프로젝트 (웹)</Link>
+      <Link className="btn" href="/import">＋ 새 프로젝트</Link>
     </div>
   );
 }

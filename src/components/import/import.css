@@ -1,0 +1,31 @@
+.im-top { min-height: 57px; padding-right: 16px; }
+.im-pick { text-align: left; padding: 18px 16px; display: flex; flex-direction: column; gap: 6px; font-size: 16px; color: var(--text); }
+.im-pick .muted { font-size: 13px; line-height: 1.55; }
+.im-pick:hover { border-color: var(--amber); }
+.im-form { gap: 26px; }
+.im-q { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.im-q .flabel { display: flex; align-items: center; gap: 6px; }
+.im-date { width: 160px !important; padding: 6px 10px !important; height: 36px; }
+.im-sentence { padding: 14px; font-size: 14px; overflow-wrap: anywhere; color: var(--text-2); user-select: all; }
+.im-bad { flex-direction: column; }
+.im-bad ul, .im-fixes ul { margin: 0; padding-left: 18px; line-height: 1.7; }
+.im-guess { font-size: 11px; font-weight: 700; color: var(--sky); border: 1px dashed var(--sky); border-radius: 4px; padding: 1px 6px; flex-shrink: 0; }
+.im-head { display: flex; gap: 12px; align-items: center; }
+.im-head img, .im-built img { object-fit: contain; }
+.im-title { font-size: 17px !important; font-weight: 700; margin-bottom: 6px; }
+.im-grid { display: flex; flex-direction: column; gap: 14px; }
+.im-dates { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.im-fixes { font-size: 12px; color: var(--muted); }
+.im-fixes summary { cursor: pointer; padding: 4px 0; }
+.im-item { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.im-item.guessed { border-color: rgba(127, 178, 229, 0.5); }
+.im-line { display: flex; align-items: baseline; gap: 8px; font-size: 14px; line-height: 1.45; }
+.im-line b { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.im-line .muted { font-size: 12px; flex-shrink: 0; }
+.im-actions { display: flex; gap: 6px; }
+.im-actions .btn { height: 34px; }
+.im-edit { display: flex; flex-direction: column; gap: 8px; }
+.im-foot { position: sticky; bottom: -96px; margin: 0 -16px -96px; padding: 12px 16px calc(env(safe-area-inset-bottom) + 16px); background: var(--bg); border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+.im-built { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; padding-top: 24px; }
+.im-built img { animation: pk-to 0.8s cubic-bezier(0.2, 1.5, 0.4, 1) both; }
+.im-built .btn { width: 100%; max-width: 320px; text-decoration: none; }

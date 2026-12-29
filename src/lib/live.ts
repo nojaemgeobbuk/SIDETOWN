@@ -8,6 +8,7 @@ import { supabaseBrowser } from './supabase/client';
 import { toFriend, type Friend, type Message } from './social';
 import { DEFAULT_PREFS, type PlanPrefs } from './plan';
 import { DEFAULT_LAYOUT, type PlaceKind, type TownLayout } from '@/town/map';
+import { readPlanObject, type DraftProject } from './import-plan';
 import type { Avatar, InboxItem, ISODate, Milestone, Project, Quest, RescheduleScope, TownSummary } from './types';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -72,6 +73,8 @@ export function friendlyError(e: unknown): string {
   if (/plot locked|bad plot/.test(m)) return '마을에 없는 부지예요. 새로고침해 주세요';
   if (/plot taken|duplicate key.*plot/.test(m)) return '그 부지에는 이미 건물이 있어요. 새로고침해 주세요';
   if (/cannot move/.test(m)) return '지금은 이 건물을 옮길 수 없어요';
+  if (/too many drafts/.test(m)) return '쌓인 초안이 많아요. 받은함에서 안 쓸 초안을 지워 주세요';
+  if (/draft closed|bad draft/.test(m)) return '이미 정리된 초안이에요. 새로 만들어 주세요';
   if (/inbox full/.test(m)) return '받은함이 가득 찼어요. 먼저 몇 개를 정리해 주세요';
   if (/Could not find the function|schema cache|does not exist/.test(m)) return '서버 업데이트가 아직 적용되지 않았어요(DB 마이그레이션 필요)';
   if (/forbidden/.test(m)) return '권한이 없어요';
@@ -190,6 +193,27 @@ export async function loadInbox(): Promise<InboxItem[]> {
   return (data as Row[]).map((r) => ({ id: r.id, body: r.body, source: r.source, at: r.created_at }));
 }
 
+export type DraftSource = 'questions' | 'upload' | 'my_ai' | 'mcp';
+/** 착공을 기다리는 초안 */
+export interface Draft {
+  id: string;
+  source: DraftSource;
+  at: string;
+  projects: DraftProject[];
+  /** 이미 착공한 번호 → 프로젝트 id */
+  accepted: Record<string, string>;
+}
+
+export async function loadDrafts(today: ISODate): Promise<Draft[]> {
+  const { data, error } = await supabaseBrowser().from('project_drafts').select('id, plan, source, accepted, created_at').eq('status', 'open').order('created_at', { ascending: false });
+  if (error) return [];
+  return (data as Row[]).flatMap((r) => {
+    // 며칠 지난 초안은 지난 날짜가 오늘 이후로 다시 맞춰진다
+    const read = readPlanObject(r.plan, today);
+    return read.ok ? [{ id: r.id, source: r.source, at: r.created_at, projects: read.projects, accepted: r.accepted ?? {} }] : [];
+  });
+}
+
 const rpc = async <T = unknown,>(fn: string, args: Record<string, unknown>): Promise<T> =>
   unwrap((await supabaseBrowser().rpc(fn, args)) as any) as T;
 
@@ -284,12 +308,22 @@ export const live = {
   createProject: (p: Project) =>
     rpc<string>('create_project', {
       p: {
-        title: p.title, building: p.building, color: p.color, definition_of_done: p.definitionOfDone, plot_id: p.plotId,
-        start_date: p.start, target_date: p.target, visibility: p.visibility ?? 'town',
-        milestones: p.milestones.map((m) => ({ title: m.title, criteria: m.criteria, weight: m.weight, start_date: m.start, target_date: m.target })),
+        ...projectPayload(p),
         first_quest: p.quests[0]
           ? { title: p.quests[0].title, estimated_minutes: p.quests[0].estimatedMinutes, due_date: p.quests[0].due ?? null }
           : undefined,
+      },
+    }),
+
+  saveDraft: (plan: unknown, source: DraftSource) => rpc<string>('save_draft', { p_plan: plan, p_source: source }),
+  discardDraft: (id: string) => rpc('discard_draft', { p_draft: id }),
+  acceptDraft: (id: string, index: number, p: Project) =>
+    rpc<string>('accept_draft', {
+      p_draft: id,
+      p_index: index,
+      p: {
+        ...projectPayload(p),
+        quests: p.quests.map((q) => ({ title: q.title, estimated_minutes: q.estimatedMinutes, milestone: p.milestones.findIndex((m) => m.id === q.milestoneId), scheduled_start: q.scheduledStart ?? null, due_date: q.due ?? null })),
       },
     }),
 
@@ -304,6 +338,14 @@ export const live = {
       p_changes: scheduleDiff(before, after),
     }),
 };
+
+function projectPayload(p: Project): Row {
+  return {
+    title: p.title, building: p.building, color: p.color, definition_of_done: p.definitionOfDone, plot_id: p.plotId,
+    start_date: p.start, target_date: p.target, visibility: p.visibility ?? 'town',
+    milestones: p.milestones.map((m) => ({ title: m.title, criteria: m.criteria, weight: m.weight, start_date: m.start, target_date: m.target })),
+  };
+}
 
 export function scheduleDiff(before: Project, after: Project) {
   const changes: { target_date?: string; milestones: Row[]; quests: Row[] } = { milestones: [], quests: [] };

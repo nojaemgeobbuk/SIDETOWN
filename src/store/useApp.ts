@@ -6,9 +6,10 @@ import { addDays, buildingStage, nextCondition, rebaseline, reschedule } from '@
 import type { Avatar, InboxItem, ISODate, Milestone, Project, Quest, RescheduleScope, TownSummary } from '@/lib/types';
 import { FRIENDS, ME, sampleMessages, sanitizeMessage, toFriend, type Friend, type Message } from '@/lib/social';
 import { createProject, type NewProjectInput } from '@/lib/templates';
-import { friendlyError, live, loadInbox, loadTown, localToday, questPatch } from '@/lib/live';
+import { friendlyError, live, loadDrafts, loadInbox, type Draft, type DraftSource, loadTown, localToday, questPatch } from '@/lib/live';
 import { enqueue, flushOutbox, pendingOps, readSnapshot, saveSnapshot } from '@/lib/outbox';
 import { openMilestone } from '@/lib/pocket';
+import { draftToProject, toPlanJson, type DraftProject } from '@/lib/import-plan';
 import type { QuickParsed } from '@/lib/quick-parse';
 import * as edit from '@/lib/edit';
 import { DEFAULT_PREFS, type PlanPrefs } from '@/lib/plan';
@@ -88,6 +89,12 @@ interface AppState {
 
   /** 받은함(아직 프로젝트에 넣지 않은 것) */
   inbox: InboxItem[];
+  /** 착공을 기다리는 프로젝트 초안 */
+  drafts: Draft[];
+  saveDraft: (projects: DraftProject[], source: DraftSource) => Promise<Draft | null>;
+  discardDraft: (id: string) => void;
+  /** 초안의 index번째를 고친 내용으로 착공한다. 성공하면 프로젝트 id */
+  acceptDraft: (id: string, index: number, final: DraftProject, edits: number) => Promise<string | null>;
   /** 아직 서버에 보내지 못한 일(오프라인) */
   pending: number;
   /** 빠른 추가. 프로젝트가 있으면 퀘스트로, 없으면 받은함으로 */
@@ -171,6 +178,7 @@ function demoInitial() {
     me: toFriend(ME, '나', 'online'),
     layout: { ...DEFAULT_LAYOUT },
     inbox: [] as InboxItem[],
+    drafts: [] as Draft[],
     demoTowns: {
       [t2.id]: {
         id: t2.id,
@@ -186,7 +194,7 @@ function demoInitial() {
 }
 
 type DemoSave = ReturnType<typeof demoInitial>;
-const DEMO_FIELDS = ['townId', 'townName', 'townOwnerId', 'friends', 'projects', 'townProjects', 'messages', 'today', 'xp', 'prefs', 'me', 'demoTowns', 'layout', 'inbox'] as const;
+const DEMO_FIELDS = ['townId', 'townName', 'townOwnerId', 'friends', 'projects', 'townProjects', 'messages', 'today', 'xp', 'prefs', 'me', 'demoTowns', 'layout', 'inbox', 'drafts'] as const;
 
 function readDemo(): Partial<DemoSave> | null {
   try {
@@ -214,7 +222,7 @@ function freePlot(used: string[], layout: TownLayout = DEFAULT_LAYOUT): string |
 }
 
 /** 기기에 기억해 두는 마지막 상태(포켓이 연결 없이도 열리게) */
-const SNAP_FIELDS = ['townId', 'townName', 'townOwnerId', 'towns', 'friends', 'me', 'projects', 'townProjects', 'xp', 'prefs', 'layout', 'inbox'] as const;
+const SNAP_FIELDS = ['townId', 'townName', 'townOwnerId', 'towns', 'friends', 'me', 'projects', 'townProjects', 'xp', 'prefs', 'layout', 'inbox', 'drafts'] as const;
 
 let reloadTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -289,7 +297,7 @@ export const useApp = create<AppState>((set, get) => {
     boot: ({ mode, meId }) => {
       if (get().booted) return;
       if (mode === 'live' && meId) {
-        set({ mode, meId, booted: true, projects: [], messages: [], friends: [], xp: 0, townProjects: [], demoTowns: {}, towns: [], inbox: [] });
+        set({ mode, meId, booted: true, projects: [], messages: [], friends: [], xp: 0, townProjects: [], demoTowns: {}, towns: [], inbox: [], drafts: [] });
         void (async () => {
           // 마지막으로 본 상태를 먼저 보여 주고 뒤에서 새로 받는다
           const snap = await readSnapshot<Partial<AppState>>(meId);
@@ -323,7 +331,7 @@ export const useApp = create<AppState>((set, get) => {
         return;
       }
       try {
-        const [snap, inbox] = await Promise.all([loadTown(meId), loadInbox()]);
+        const [snap, inbox, drafts] = await Promise.all([loadTown(meId), loadInbox(), loadDrafts(localToday())]);
         // 불러오는 사이 새로 체크한 것이 있으면 그 요청이 끝난 뒤의 다시 불러오기에 맡긴다
         if ((await pendingOps(meId)).length) return;
         const prev = get();
@@ -342,6 +350,7 @@ export const useApp = create<AppState>((set, get) => {
           towns: snap.towns,
           layout: snap.layout,
           inbox,
+          drafts,
           me: snap.me,
           friends: snap.friends.map((f) => {
             const s = status.get(f.id);
@@ -353,6 +362,54 @@ export const useApp = create<AppState>((set, get) => {
       } catch (e) {
         get().notify(friendlyError(e), 'warn');
       }
+    },
+
+    // ───────── 초안 ─────────
+    saveDraft: async (projects, source) => {
+      const d: Draft = { id: localId('d'), source, at: new Date().toISOString(), projects, accepted: {} };
+      if (get().mode === 'live') {
+        try {
+          d.id = await live.saveDraft(toPlanJson(projects), source);
+        } catch (e) {
+          get().notify(friendlyError(e), 'warn');
+          return null;
+        }
+      }
+      set({ drafts: [d, ...get().drafts] });
+      return d;
+    },
+    discardDraft: (id) => {
+      set({ drafts: get().drafts.filter((d) => d.id !== id) });
+      remote(() => live.discardDraft(id));
+    },
+    acceptDraft: async (id, index, final, edits) => {
+      const s = get();
+      const plot = freePlot(mapProjects(s).map((p) => p.plotId), s.layout);
+      if (!plot) {
+        s.notify('빈 부지가 없어요 · 철거하거나 완공 건물을 명예의 전당에 올리면 부지가 비어요', 'warn');
+        return null;
+      }
+      const p: Project = { ...draftToProject(final, plot, () => localId('x')), ownerId: s.meId };
+      let pid = p.id;
+      if (s.mode === 'live') {
+        try {
+          pid = await live.acceptDraft(id, index, p);
+          await get().reload();
+        } catch (e) {
+          get().notify(friendlyError(e), 'warn');
+          return null;
+        }
+      } else {
+        set({ projects: [...get().projects, p], xp: get().xp + 5 });
+        syncTowns();
+      }
+      set({
+        drafts: get().drafts
+          .map((d) => (d.id === id ? { ...d, accepted: { ...d.accepted, [index]: pid } } : d))
+          .filter((d) => Object.keys(d.accepted).length < d.projects.length),
+      });
+      get().logEvent('draft_accepted', { edits });
+      return pid;
     },
 
     // ───────── 포켓 ─────────

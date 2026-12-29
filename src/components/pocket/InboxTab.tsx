@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useState } from 'react';
 import { editable } from '@/lib/edit';
 import { dowLabel, md, minutesLabel } from '@/lib/plan';
@@ -15,6 +16,7 @@ const linkIn = (s: string) => s.match(/https?:\/\/[^\s<>"']+/)?.[0];
 export default function InboxTab() {
   const inbox = useApp((s) => s.inbox);
   const projects = useApp((s) => s.projects);
+  const drafts = useApp((s) => s.drafts);
   const usable = projects.filter((p) => editable(p) && openMilestone(p));
   return (
     <div className="pk-stack">
@@ -22,6 +24,22 @@ export default function InboxTab() {
         <h1>받은함</h1>
         <p className="muted pk-note">프로젝트를 고르면 퀘스트가 돼요. 적힌 시간·날짜는 알아서 읽어요.</p>
       </header>
+      {drafts.length > 0 && (
+        <section>
+          <h2>착공을 기다리는 초안</h2>
+          <ul className="pk-list">
+            {drafts.map((d) => (
+              <li key={d.id} className="card pk-draft">
+                <Link href={`/import?draft=${d.id}`}>
+                  <b>{d.projects.map((p) => p.title).join(', ')}</b>
+                  <span className="muted pk-note">{relTime(d.at)} · 고치고 착공하기 ›</span>
+                </Link>
+                <button className="btn btn-ghost btn-sm" onClick={() => useApp.getState().discardDraft(d.id)}>지우기</button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {inbox.length === 0 ? (
         <section className="card pk-empty"><p>비어 있어요. 떠오른 일을 ＋ 버튼으로 적어 두면 여기 모여요.</p></section>
       ) : (
