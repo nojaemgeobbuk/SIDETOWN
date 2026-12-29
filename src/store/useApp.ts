@@ -3,10 +3,13 @@
 import { create } from 'zustand';
 import { sampleFriendProjects, sampleProjects, sampleTown2, SAMPLE_TODAY } from '@/lib/sample-data';
 import { addDays, buildingStage, nextCondition, rebaseline, reschedule } from '@/lib/schedule';
-import type { Avatar, ISODate, Milestone, Project, Quest, RescheduleScope, TownSummary } from '@/lib/types';
+import type { Avatar, InboxItem, ISODate, Milestone, Project, Quest, RescheduleScope, TownSummary } from '@/lib/types';
 import { FRIENDS, ME, sampleMessages, sanitizeMessage, toFriend, type Friend, type Message } from '@/lib/social';
 import { createProject, type NewProjectInput } from '@/lib/templates';
-import { friendlyError, live, loadTown } from '@/lib/live';
+import { friendlyError, live, loadInbox, loadTown, localToday, questPatch } from '@/lib/live';
+import { enqueue, flushOutbox, pendingOps, readSnapshot, saveSnapshot } from '@/lib/outbox';
+import { openMilestone } from '@/lib/pocket';
+import type { QuickParsed } from '@/lib/quick-parse';
 import * as edit from '@/lib/edit';
 import { DEFAULT_PREFS, type PlanPrefs } from '@/lib/plan';
 import { DEFAULT_LAYOUT, firstFreeLot, PLACE_LABEL, setLayout as applyMapLayout, type PlaceKind, type TownLayout } from '@/town/map';
@@ -83,6 +86,20 @@ interface AppState {
   /** 옮기기: 빈 부지를 고르면 그 자리로 */
   moveTo: (plotId: string) => Promise<void>;
 
+  /** 받은함(아직 프로젝트에 넣지 않은 것) */
+  inbox: InboxItem[];
+  /** 아직 서버에 보내지 못한 일(오프라인) */
+  pending: number;
+  /** 빠른 추가. 프로젝트가 있으면 퀘스트로, 없으면 받은함으로 */
+  quickAdd: (text: string, parsed: QuickParsed, source?: InboxItem['source']) => 'quest' | 'inbox' | null;
+  /** 받은함 항목을 퀘스트로 */
+  triage: (itemId: string, projectId: string, input: edit.QuestInput) => boolean;
+  dismissInbox: (itemId: string) => void;
+  /** 하는 날을 내일로 */
+  toTomorrow: (projectId: string, questId: string) => boolean;
+  logEvent: (name: string, props?: Record<string, unknown>) => void;
+  surface: 'web' | 'pocket';
+
   boot: (opts: { mode: Mode; meId?: string }) => void;
   reload: () => Promise<void>;
   tickClock: () => void;
@@ -153,6 +170,7 @@ function demoInitial() {
     prefs: DEFAULT_PREFS,
     me: toFriend(ME, '나', 'online'),
     layout: { ...DEFAULT_LAYOUT },
+    inbox: [] as InboxItem[],
     demoTowns: {
       [t2.id]: {
         id: t2.id,
@@ -168,7 +186,7 @@ function demoInitial() {
 }
 
 type DemoSave = ReturnType<typeof demoInitial>;
-const DEMO_FIELDS = ['townId', 'townName', 'townOwnerId', 'friends', 'projects', 'townProjects', 'messages', 'today', 'xp', 'prefs', 'me', 'demoTowns', 'layout'] as const;
+const DEMO_FIELDS = ['townId', 'townName', 'townOwnerId', 'friends', 'projects', 'townProjects', 'messages', 'today', 'xp', 'prefs', 'me', 'demoTowns', 'layout', 'inbox'] as const;
 
 function readDemo(): Partial<DemoSave> | null {
   try {
@@ -195,6 +213,9 @@ function freePlot(used: string[], layout: TownLayout = DEFAULT_LAYOUT): string |
   return firstFreeLot(used, layout);
 }
 
+/** 기기에 기억해 두는 마지막 상태(포켓이 연결 없이도 열리게) */
+const SNAP_FIELDS = ['townId', 'townName', 'townOwnerId', 'towns', 'friends', 'me', 'projects', 'townProjects', 'xp', 'prefs', 'layout', 'inbox'] as const;
+
 let reloadTimer: ReturnType<typeof setTimeout> | null = null;
 
 export const useApp = create<AppState>((set, get) => {
@@ -212,8 +233,24 @@ export const useApp = create<AppState>((set, get) => {
     if (reloadTimer) clearTimeout(reloadTimer);
     reloadTimer = setTimeout(() => void get().reload(), ms);
   };
+  /** 한 번의 탭으로 끝나는 일(완료·추가·내일로): 보낼 함에 넣고 순서대로 보낸다. 연결이 없으면 남겨 둔다 */
+  const queued = (fn: string, args: Record<string, unknown>) => {
+    if (get().mode !== 'live') return;
+    void (async () => {
+      if (!(await enqueue({ user: get().meId, fn, args }))) {
+        remote(() => live.send({ fn, args }));
+        return;
+      }
+      if ((await flush()) === 0) scheduleReload();
+    })();
+  };
+  const flush = async (): Promise<number> => {
+    const left = await flushOutbox(get().meId, live.send, (_op, e) => get().notify(friendlyError(e), 'warn'));
+    set({ pending: left });
+    return left;
+  };
   /** 편집 규칙을 적용하고 성공하면 저장. 실패하면 이유를 알린다 */
-  const applyEdit = (projectId: string, fn: (p: Project) => edit.EditResult, server: () => Promise<unknown>, okText?: string): boolean => {
+  const applyEdit = (projectId: string, fn: (p: Project) => edit.EditResult, server: () => Promise<unknown> | void, okText?: string): boolean => {
     const p = get().projects.find((x) => x.id === projectId);
     if (!p) return false;
     const r = fn(p);
@@ -223,7 +260,11 @@ export const useApp = create<AppState>((set, get) => {
     }
     set({ projects: updateProject(get().projects, projectId, () => r.project) });
     if (okText) get().notify(okText);
-    remote(server);
+    // 보낼 함을 거치는 편집은 스스로 보낸다
+    if (get().mode === 'live') {
+      const r2 = server();
+      if (r2) remote(() => r2);
+    }
     return true;
   };
   const syncTowns = () => {
@@ -242,12 +283,19 @@ export const useApp = create<AppState>((set, get) => {
     lastGrowth: null,
     view: null,
     moving: null,
+    pending: 0,
+    surface: 'web',
 
     boot: ({ mode, meId }) => {
       if (get().booted) return;
       if (mode === 'live' && meId) {
-        set({ mode, meId, booted: true, projects: [], messages: [], friends: [], xp: 0, townProjects: [], demoTowns: {}, towns: [] });
-        void get().reload();
+        set({ mode, meId, booted: true, projects: [], messages: [], friends: [], xp: 0, townProjects: [], demoTowns: {}, towns: [], inbox: [] });
+        void (async () => {
+          // 마지막으로 본 상태를 먼저 보여 주고 뒤에서 새로 받는다
+          const snap = await readSnapshot<Partial<AppState>>(meId);
+          if (snap && !get().townId) set({ ...snap, today: localToday() });
+          await get().reload();
+        })();
         return;
       }
       const saved = readDemo();
@@ -269,8 +317,15 @@ export const useApp = create<AppState>((set, get) => {
     reload: async () => {
       const { mode, meId } = get();
       if (mode !== 'live') return;
+      // 아직 보내지 못한 일이 있으면 서버 상태로 덮어쓰지 않는다(방금 체크한 것이 되돌아가 보이지 않게)
+      if ((await pendingOps(meId)).length && (await flush()) > 0) {
+        set({ today: localToday() });
+        return;
+      }
       try {
-        const snap = await loadTown(meId);
+        const [snap, inbox] = await Promise.all([loadTown(meId), loadInbox()]);
+        // 불러오는 사이 새로 체크한 것이 있으면 그 요청이 끝난 뒤의 다시 불러오기에 맡긴다
+        if ((await pendingOps(meId)).length) return;
         const prev = get();
         // 친구 상태(접속·집중)는 Presence가 정하므로 유지(같은 마을일 때만)
         const status = prev.townId === snap.townId ? new Map(prev.friends.map((f) => [f.id, f])) : new Map<string, Friend>();
@@ -286,15 +341,72 @@ export const useApp = create<AppState>((set, get) => {
           townOwnerId: snap.ownerId,
           towns: snap.towns,
           layout: snap.layout,
+          inbox,
           me: snap.me,
           friends: snap.friends.map((f) => {
             const s = status.get(f.id);
             return s ? { ...f, status: s.status, plotId: s.plotId, focusMinutes: s.focusMinutes } : f;
           }),
         });
+        const now = get();
+        void saveSnapshot(meId, Object.fromEntries(SNAP_FIELDS.map((k) => [k, now[k]])));
       } catch (e) {
         get().notify(friendlyError(e), 'warn');
       }
+    },
+
+    // ───────── 포켓 ─────────
+    quickAdd: (text, parsed, source = 'pocket') => {
+      const raw = text.trim().slice(0, 500);
+      const title = parsed.title.trim().slice(0, 80);
+      if (!raw || !title) return null;
+      const s = get();
+      const p = s.projects.find((x) => x.id === parsed.projectId && edit.editable(x));
+      const ms = p && openMilestone(p);
+      const id = crypto.randomUUID();
+      const input = { title, estimatedMinutes: parsed.minutes, scheduledStart: parsed.date, due: parsed.due };
+      const r = p && ms ? edit.addQuest(p, ms.id, input, id) : null;
+      if (r?.ok) set({ projects: updateProject(s.projects, p!.id, () => r.project) });
+      else set({ inbox: [{ id, body: raw, source, at: new Date().toISOString() }, ...s.inbox] });
+      queued('quick_add', {
+        p: { id, text: raw, title, source, project_id: r?.ok ? p!.id : null, estimated_minutes: parsed.minutes ?? null, scheduled_start: parsed.date ?? null, due_date: parsed.due ?? null },
+        p_key: crypto.randomUUID(),
+      });
+      get().logEvent('quick_add', { to: r?.ok ? 'quest' : 'inbox' });
+      return r?.ok ? 'quest' : 'inbox';
+    },
+    triage: (itemId, projectId, input) => {
+      const s = get();
+      const p = s.projects.find((x) => x.id === projectId);
+      const ms = p && openMilestone(p);
+      if (!p || !ms || !edit.editable(p)) {
+        get().notify('이 프로젝트에는 지금 퀘스트를 더할 수 없어요', 'warn');
+        return false;
+      }
+      const r = edit.addQuest(p, ms.id, input, localId('q'));
+      if (!r.ok) {
+        get().notify(r.error, 'warn');
+        return false;
+      }
+      set({ projects: updateProject(s.projects, projectId, () => r.project), inbox: s.inbox.filter((i) => i.id !== itemId) });
+      get().notify(`‘${p.title}’에 넣었어요`, 'good');
+      queued('triage_inbox', { p_item: itemId, p_project: projectId, p_quest: questPatch({ title: input.title, estimatedMinutes: input.estimatedMinutes ?? 30, scheduledStart: input.scheduledStart, due: input.due }) });
+      return true;
+    },
+    dismissInbox: (itemId) => {
+      set({ inbox: get().inbox.filter((i) => i.id !== itemId) });
+      queued('dismiss_inbox', { p_item: itemId });
+    },
+    toTomorrow: (projectId, questId) => {
+      const q = get().projects.find((p) => p.id === projectId)?.quests.find((x) => x.id === questId);
+      if (!q) return false;
+      const to = addDays(get().today, 1);
+      // 마감이 내일보다 이르면 마감도 내일로(기준선은 그대로라 지연으로 기록된다)
+      const patch: Partial<Quest> = { scheduledStart: to, ...(q.due && q.due < to ? { due: to } : {}), ...(q.status === 'doing' ? { status: 'todo' as const } : {}) };
+      return applyEdit(projectId, (p) => edit.updateQuest(p, questId, patch), () => queued('update_quest', { p_quest: questId, p: questPatch(patch) }));
+    },
+    logEvent: (name, props) => {
+      if (get().mode === 'live') live.logEvent(name, get().surface, props).catch(() => undefined);
     },
 
     /** 1분마다: 1시간이 지난 철거를 마무리한다 */
@@ -411,17 +523,17 @@ export const useApp = create<AppState>((set, get) => {
         set({
           projects: updateProject(projects, projectId, (pp) => ({
             ...pp,
-            quests: pp.quests.map((x) => (x.id === questId ? { ...x, status: 'todo' } : x)),
+            quests: pp.quests.map((x) => (x.id === questId ? { ...x, status: 'todo', doneOn: undefined } : x)),
           })),
           xp: Math.max(0, get().xp - 10),
         });
         notify('완료를 취소했어요 · −10 XP');
-        remote(() => live.reopenQuest(questId));
+        queued('reopen_quest', { p_quest: questId, p_key: crypto.randomUUID() });
         return;
       }
       let restored = false;
       const next = updateProject(projects, projectId, (pp) => {
-        let np: Project = { ...pp, quests: pp.quests.map((x) => (x.id === questId ? { ...x, status: 'done' } : x)) };
+        let np: Project = { ...pp, quests: pp.quests.map((x) => (x.id === questId ? { ...x, status: 'done', doneOn: get().today } : x)) };
         if (np.condition !== 'normal') {
           // 기획서 8.3: 퀘스트 1개 완료 → 복구 + 기준선 재설정
           np = { ...rebaseline(np), condition: 'normal' };
@@ -431,7 +543,8 @@ export const useApp = create<AppState>((set, get) => {
       });
       set({ projects: next, xp: get().xp + 10 });
       notify(restored ? '불이 다시 켜졌어요 · 건물 복구 · +10 XP' : '퀘스트 완료 · +10 XP', 'good');
-      remote(() => live.completeQuest(questId));
+      queued('complete_quest', { p_quest: questId, p_key: crypto.randomUUID() });
+      get().logEvent('quest_done');
     },
 
     startWork: (projectId, questId) => {

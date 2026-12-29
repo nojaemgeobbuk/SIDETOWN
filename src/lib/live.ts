@@ -8,7 +8,7 @@ import { supabaseBrowser } from './supabase/client';
 import { toFriend, type Friend, type Message } from './social';
 import { DEFAULT_PREFS, type PlanPrefs } from './plan';
 import { DEFAULT_LAYOUT, type PlaceKind, type TownLayout } from '@/town/map';
-import type { Avatar, ISODate, Milestone, Project, Quest, RescheduleScope, TownSummary } from './types';
+import type { Avatar, InboxItem, ISODate, Milestone, Project, Quest, RescheduleScope, TownSummary } from './types';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Row = Record<string, any>;
@@ -34,6 +34,9 @@ export interface TownSnapshot {
 export function localToday(timeZone?: string): ISODate {
   return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 }
+
+/** 시각 → 이 기기 시간대의 날짜 */
+export const localDate = (at: string): ISODate => new Date(at).toLocaleDateString('en-CA');
 
 const key = () => crypto.randomUUID();
 
@@ -69,6 +72,8 @@ export function friendlyError(e: unknown): string {
   if (/plot locked|bad plot/.test(m)) return '마을에 없는 부지예요. 새로고침해 주세요';
   if (/plot taken|duplicate key.*plot/.test(m)) return '그 부지에는 이미 건물이 있어요. 새로고침해 주세요';
   if (/cannot move/.test(m)) return '지금은 이 건물을 옮길 수 없어요';
+  if (/inbox full/.test(m)) return '받은함이 가득 찼어요. 먼저 몇 개를 정리해 주세요';
+  if (/Could not find the function|schema cache|does not exist/.test(m)) return '서버 업데이트가 아직 적용되지 않았어요(DB 마이그레이션 필요)';
   if (/forbidden/.test(m)) return '권한이 없어요';
   if (/not authenticated|JWT/.test(m)) return '로그인이 만료됐어요. 다시 로그인해 주세요';
   if (/Failed to fetch|NetworkError/.test(m)) return '연결이 불안정해요. 잠시 뒤에 다시 시도해 주세요';
@@ -90,6 +95,8 @@ function toQuest(r: Row): Quest {
     id: r.id, milestoneId: r.milestone_id, title: r.title, estimatedMinutes: r.estimated_minutes, status: r.status,
     scheduledStart: opt(r.scheduled_start), due: opt(r.due_date), baselineDue: opt(r.baseline_due_date), pinned: r.pinned || undefined,
     note: opt(r.note),
+    // 완료를 취소해도 completed_at은 남으므로 완료 상태일 때만 쓴다
+    doneOn: r.status === 'done' && r.completed_at ? localDate(r.completed_at) : undefined,
   };
 }
 
@@ -176,11 +183,18 @@ export async function loadTown(meId: string): Promise<TownSnapshot> {
   };
 }
 
+/** v2.0 포켓: 받은함. 마이그레이션 전이면 빈 목록 */
+export async function loadInbox(): Promise<InboxItem[]> {
+  const { data, error } = await supabaseBrowser().from('inbox_items').select('id, body, source, created_at').eq('status', 'open').order('created_at', { ascending: false }).limit(300);
+  if (error) return [];
+  return (data as Row[]).map((r) => ({ id: r.id, body: r.body, source: r.source, at: r.created_at }));
+}
+
 const rpc = async <T = unknown,>(fn: string, args: Record<string, unknown>): Promise<T> =>
   unwrap((await supabaseBrowser().rpc(fn, args)) as any) as T;
 
 /** 앱의 퀘스트 패치 → DB 열 이름 */
-function questPatch(p: Partial<Quest>): Row {
+export function questPatch(p: Partial<Quest>): Row {
   const out: Row = {};
   if ('title' in p) out.title = p.title;
   if ('estimatedMinutes' in p) out.estimated_minutes = p.estimatedMinutes;
@@ -205,8 +219,11 @@ function milestonePatch(p: Partial<Milestone>): Row {
 }
 
 export const live = {
-  completeQuest: (questId: string) => rpc('complete_quest', { p_quest: questId, p_key: key() }),
-  reopenQuest: (questId: string) => rpc('reopen_quest', { p_quest: questId, p_key: key() }),
+  /** 보낼 함에 쌓인 요청 보내기 */
+  send: async (op: { fn: string; args: Record<string, unknown> }): Promise<void> => {
+    await rpc(op.fn, op.args);
+  },
+  logEvent: (name: string, surface: 'web' | 'pocket', props: Record<string, unknown> = {}) => rpc('log_event', { p_name: name, p_surface: surface, p_props: props }),
   startWork: (projectId: string, questId?: string) => rpc('start_work', { p_project: projectId, p_quest: questId ?? null }),
   completeMilestone: (milestoneId: string, evidence: string) =>
     rpc('complete_milestone', { p_milestone: milestoneId, p_evidence: evidence, p_key: key() }),

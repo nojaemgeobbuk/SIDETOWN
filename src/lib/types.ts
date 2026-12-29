@@ -29,6 +29,8 @@ export interface Quest {
   baselineDue?: ISODate;
   pinned?: boolean;
   note?: string;
+  /** 끝낸 날(사용자 시간대). 완료 상태일 때만 뜻이 있다 */
+  doneOn?: ISODate;
 }
 
 /** 친구에게 보이는 범위: 비공개 · 겉모습만(이름·건물·단계) · 세부 일정까지 */
@@ -87,4 +89,12 @@ export interface RescheduleResult {
   movedQuestIds: string[];
   movedMilestoneIds: string[];
   conflicts: string[];
+}
+
+/** 받은함: 아직 프로젝트에 넣지 않은 메모·할 일·링크 */
+export interface InboxItem {
+  id: string;
+  body: string;
+  source: 'pocket' | 'web' | 'share' | 'mcp';
+  at: string;
 }

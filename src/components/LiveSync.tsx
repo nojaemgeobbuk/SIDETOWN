@@ -66,8 +66,13 @@ export default function LiveSync({ mode, meId }: { mode: Mode; meId?: string; pr
       .on('postgres_changes', { event: '*', schema: 'public', table: 'projects' }, reloadSoon)
       // 친구가 공용 건물을 옮겼을 때
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'towns' }, reloadSoon)
-      // 친구가 땅을 넓히면 바로 보이게
       .subscribe();
+    // 포켓·다른 기기에서 받은함이 바뀌었을 때(본인 행만 온다). v2.0 마이그레이션 전이면 이 구독만 실패하도록 채널을 나눈다
+    const box = sb.channel(`inbox:${meId}`).on('postgres_changes', { event: '*', schema: 'public', table: 'inbox_items' }, reloadSoon).subscribe();
+    // 휴대폰은 화면이 꺼지면 실시간 연결이 끊긴다 → 다시 보이거나 연결되면 새로 받고, 보낼 함도 비운다
+    const back = () => document.visibilityState === 'visible' && reloadSoon();
+    document.addEventListener('visibilitychange', back);
+    window.addEventListener('online', back);
 
     const pres = sb.channel(`presence:${townId}`, { config: { presence: { key: meId } } });
     pres
@@ -88,7 +93,10 @@ export default function LiveSync({ mode, meId }: { mode: Mode; meId?: string; pr
     return () => {
       if (timer) clearTimeout(timer);
       channelRef.current = null;
+      document.removeEventListener('visibilitychange', back);
+      window.removeEventListener('online', back);
       void sb.removeChannel(db);
+      void sb.removeChannel(box);
       void sb.removeChannel(pres);
     };
   }, [mode, meId, townId]);
